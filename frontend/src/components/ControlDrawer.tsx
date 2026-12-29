@@ -8,6 +8,7 @@ import {
 	ChevronRight,
 	Film,
 	Folder,
+	Layers,
 	Library,
 	Loader2,
 	Plus,
@@ -16,23 +17,26 @@ import {
 	X,
 } from "lucide-react";
 import Link from "next/link";
+import type React from "react";
 import { useState } from "react";
+import type { VideoNode, WorkspaceItem } from "@/components/dashboard/types";
 import Footer from "@/components/Footer";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { type Locale, translations } from "@/lib/translations";
 
-interface VideoNode {
-	id: string;
-	youtube_id: string;
-	title: string;
-	status: string;
-}
-
-interface ControlDrawerProps {
+export interface ControlDrawerProps {
 	videos: VideoNode[];
+	workspaces?: WorkspaceItem[];
 	selectedVideoId: string;
+	selectedWorkspaceId?: string | null;
 	onSelectVideo: (video: VideoNode) => void;
+	onSelectWorkspace?: (workspaceId: string | null) => void;
 	onIngestSuccess: () => void;
 	geminiApiKey?: string;
 	isOpen: boolean;
@@ -41,10 +45,15 @@ interface ControlDrawerProps {
 	onShowToast?: (msg: string, type: "success" | "error" | "info") => void;
 }
 
-export default function ControlDrawer({
+const DEFAULT_YT_IDS = new Set(["dQw4w9WgXcQ", "-9bo8HlSxwQ"]);
+
+export function ControlDrawer({
 	videos,
+	workspaces = [],
 	selectedVideoId,
+	selectedWorkspaceId = null,
 	onSelectVideo,
+	onSelectWorkspace,
 	onIngestSuccess,
 	geminiApiKey,
 	isOpen,
@@ -61,6 +70,9 @@ export default function ControlDrawer({
 	const [searchQuery, setSearchQuery] = useState("");
 	const [videoToDelete, setVideoToDelete] = useState<VideoNode | null>(null);
 
+	const [newWorkspaceName, setNewWorkspaceName] = useState("");
+	const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+
 	const [manualPasteVideo, setManualPasteVideo] = useState<VideoNode | null>(
 		null,
 	);
@@ -68,9 +80,37 @@ export default function ControlDrawer({
 	const [isSubmittingManual, setIsSubmittingManual] = useState(false);
 	const [manualError, setManualError] = useState("");
 
+	const handleCreateWorkspace = async (e: React.FormEvent<HTMLFormElement>) => {
+		e.preventDefault();
+		const name = newWorkspaceName.trim();
+		if (!name || creatingWorkspace) return;
+		setCreatingWorkspace(true);
+		try {
+			const res = await fetch(
+				`${process.env.NEXT_PUBLIC_API_URL}/api/v1/workspaces`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ name }),
+				},
+			);
+			if (!res.ok) throw new Error("Failed to create workspace");
+			setNewWorkspaceName("");
+			onIngestSuccess();
+			onShowToast?.(
+				isRtl ? "تم إنشاء مساحة العمل بنجاح!" : "Workspace created!",
+				"success",
+			);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : "Error";
+			onShowToast?.(msg, "error");
+		} finally {
+			setCreatingWorkspace(false);
+		}
+	};
+
 	const handleManualSubmit = async () => {
 		if (!manualPasteVideo || !transcriptInput.trim()) return;
-
 		setIsSubmittingManual(true);
 		setManualError("");
 
@@ -86,12 +126,15 @@ export default function ControlDrawer({
 					body: JSON.stringify({
 						video_id: manualPasteVideo.id,
 						transcript_text: transcriptInput,
+						...(selectedWorkspaceId
+							? { workspace_id: selectedWorkspaceId }
+							: {}),
 					}),
 				},
 			);
 
 			if (!response.ok) {
-				const errorData = await response.json();
+				const errorData = (await response.json()) as { detail?: string };
 				throw new Error(errorData.detail || "Failed to submit transcript");
 			}
 
@@ -105,17 +148,15 @@ export default function ControlDrawer({
 				"success",
 			);
 		} catch (err) {
-			const error = err as Error;
-			setManualError(error.message || "Submission error");
+			setManualError(err instanceof Error ? err.message : "Submission error");
 		} finally {
 			setIsSubmittingManual(false);
 		}
 	};
 
-	const handleIngest = async (e: React.SubmitEvent<HTMLFormElement>) => {
+	const handleIngest = async (e: React.FormEvent<HTMLFormElement>) => {
 		e.preventDefault();
 		if (!urlInput.trim()) return;
-
 		setIsSubmitting(true);
 		setErrorMsg("");
 
@@ -128,20 +169,26 @@ export default function ControlDrawer({
 						"Content-Type": "application/json",
 						...(geminiApiKey ? { "X-Gemini-API-Key": geminiApiKey } : {}),
 					},
-					body: JSON.stringify({ url: urlInput }),
+					body: JSON.stringify({
+						url: urlInput,
+						...(selectedWorkspaceId
+							? { workspace_id: selectedWorkspaceId }
+							: {}),
+					}),
 				},
 			);
 
 			if (!response.ok) {
-				const errorData = await response.json();
+				const errorData = (await response.json()) as { detail?: string };
 				throw new Error(errorData.detail || "Failed to submit URL");
 			}
 
 			setUrlInput("");
 			onIngestSuccess();
 		} catch (err) {
-			const error = err as Error;
-			setErrorMsg(error.message || "Network submission error");
+			setErrorMsg(
+				err instanceof Error ? err.message : "Network submission error",
+			);
 		} finally {
 			setIsSubmitting(false);
 		}
@@ -166,29 +213,28 @@ export default function ControlDrawer({
 
 			onIngestSuccess();
 		} catch (err) {
-			const error = err as Error;
-			onShowToast?.(error.message, "error");
+			onShowToast?.(
+				err instanceof Error ? err.message : "Failed to delete video",
+				"error",
+			);
 		}
 	};
 
-	// Filter video list dynamically as user types
 	const filteredVideos = videos.filter((vid) => {
-		const titleMatch = vid.title
-			?.toLowerCase()
-			.includes(searchQuery.toLowerCase());
-		const idMatch = vid.youtube_id
-			?.toLowerCase()
-			.includes(searchQuery.toLowerCase());
-		return titleMatch || idMatch;
+		const q = searchQuery.toLowerCase();
+		return (
+			vid.title?.toLowerCase().includes(q) ||
+			vid.youtube_id?.toLowerCase().includes(q)
+		);
 	});
 
 	return (
-		<motion.div
+		<motion.aside
 			animate={{ width: isOpen ? 320 : 0 }}
 			transition={{ type: "spring", stiffness: 220, damping: 26 }}
-			className="h-full border-r border-zinc-200 dark:border-zinc-800/40 bg-white dark:bg-zinc-950 lg:bg-white/80 lg:dark:bg-zinc-950/40 lg:backdrop-blur-2xl flex flex-col absolute lg:relative top-0 bottom-0 left-0 lg:top-auto lg:bottom-auto lg:left-auto shrink-0 z-45 lg:z-40 overflow-visible transition-colors duration-300 shadow-2xl lg:shadow-none"
+			aria-label={t.sourcesTitle}
+			className="h-full border-e border-border bg-background lg:bg-background/80 lg:backdrop-blur-2xl flex flex-col relative shrink-0 z-40 overflow-visible transition-colors duration-300"
 		>
-			{/* Fixed-width Inner Container to prevent squishing text on width resize */}
 			<div
 				className="w-[320px] flex-grow flex flex-col overflow-hidden"
 				style={{
@@ -198,19 +244,22 @@ export default function ControlDrawer({
 				}}
 			>
 				{/* Header */}
-				<div className="p-4 border-b border-zinc-200 dark:border-zinc-800/50 flex items-center gap-2">
-					<Folder className="w-5 h-5 text-accent-cyan" />
-					<span className="font-semibold text-lg text-gradient">
+				<div className="p-4 border-b border-border flex items-center gap-2">
+					<Folder
+						className="w-5 h-5 text-accent-cyan shrink-0"
+						aria-hidden="true"
+					/>
+					<span className="font-semibold text-base text-gradient">
 						{t.sourcesTitle}
 					</span>
 				</div>
 
-				{/* Ingestion Input Form */}
-				<div className="p-4 border-b border-zinc-200 dark:border-zinc-800/50">
+				{/* Ingestion Form */}
+				<div className="p-4 border-b border-border">
 					<form onSubmit={handleIngest} className="flex flex-col gap-2">
 						<label
 							htmlFor="url-input"
-							className="text-xs text-zinc-400 font-medium"
+							className="text-xs text-muted-foreground font-medium"
 						>
 							{t.ingestYoutubeVideo}
 						</label>
@@ -221,145 +270,211 @@ export default function ControlDrawer({
 								value={urlInput}
 								onChange={(e) => setUrlInput(e.target.value)}
 								placeholder="https://youtube.com/watch?v=..."
-								className="flex-1 px-3 py-1.5 text-sm rounded bg-zinc-100 dark:bg-zinc-900/80 border border-zinc-300 dark:border-zinc-800 focus:outline-none focus:border-accent-cyan text-zinc-800 dark:text-zinc-200 placeholder-zinc-500 transition-colors duration-300"
+								className="flex-1 min-h-[44px] lg:min-h-0 px-3 py-1.5 text-sm rounded-lg bg-muted/60 border border-input focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan text-foreground placeholder-muted-foreground transition-colors"
 								disabled={isSubmitting}
 							/>
 							<button
 								type="submit"
-								className="p-2 rounded bg-accent-violet hover:bg-accent-violet/85 text-white flex items-center justify-center transition disabled:opacity-50"
+								aria-label={t.ingestYoutubeVideo}
+								className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 p-2 rounded-lg bg-accent-cyan hover:bg-cyan-400 text-zinc-950 flex items-center justify-center transition disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 								disabled={isSubmitting}
 							>
 								{isSubmitting ? (
-									<Loader2 className="w-4 h-4 animate-spin" />
+									<Loader2
+										className="w-4 h-4 animate-spin"
+										aria-hidden="true"
+									/>
 								) : (
-									<Plus className="w-4 h-4" />
+									<Plus className="w-4 h-4" aria-hidden="true" />
 								)}
 							</button>
 						</div>
 						{errorMsg && (
-							<p className="text-xs text-red-400 mt-1">{errorMsg}</p>
+							<p
+								role="alert"
+								className="text-xs text-rose-600 dark:text-rose-400 mt-1"
+							>
+								{errorMsg}
+							</p>
 						)}
 					</form>
 				</div>
 
-				{/* Videos List */}
+				{/* Sources & Workspaces */}
 				<ScrollArea className="flex-1 min-h-0">
-					<div className="p-4 flex flex-col gap-3">
+					<div className="p-4 flex flex-col gap-4">
+						{/* Multi-video Workspace Folders */}
+						{onSelectWorkspace && (
+							<div className="flex flex-col gap-2 pb-3 border-b border-border">
+								<span className="text-xs text-muted-foreground font-semibold tracking-wider uppercase flex items-center gap-1.5">
+									<Layers className="w-3.5 h-3.5" aria-hidden="true" />
+									{isRtl ? "مساحات العمل (متعددة)" : "Workspaces (Multi-Video)"}
+								</span>
+								<form onSubmit={handleCreateWorkspace} className="flex gap-1.5">
+									<label htmlFor="workspace-name-input" className="sr-only">
+										{isRtl ? "اسم مساحة العمل" : "Workspace name"}
+									</label>
+									<input
+										id="workspace-name-input"
+										type="text"
+										value={newWorkspaceName}
+										onChange={(e) => setNewWorkspaceName(e.target.value)}
+										placeholder={
+											isRtl ? "مجلد بحث جديد..." : "New workspace folder..."
+										}
+										className="flex-1 px-2.5 py-1.5 text-xs rounded-lg bg-muted/60 border border-input focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan text-foreground"
+									/>
+									<button
+										type="submit"
+										disabled={creatingWorkspace || !newWorkspaceName.trim()}
+										aria-label={isRtl ? "إنشاء مساحة عمل" : "Create workspace"}
+										className="px-2.5 py-1.5 rounded-lg border border-border bg-muted hover:bg-muted/80 text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+									>
+										<Plus className="w-3.5 h-3.5" aria-hidden="true" />
+									</button>
+								</form>
+								{workspaces.length > 0 && (
+									<div className="flex flex-col gap-1">
+										{workspaces.map((ws) => {
+											const active = selectedWorkspaceId === ws.id;
+											return (
+												<button
+													key={ws.id}
+													type="button"
+													onClick={() =>
+														onSelectWorkspace(active ? null : ws.id)
+													}
+													className={`w-full text-start px-3 py-2 rounded-lg border text-xs flex items-center justify-between transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan ${
+														active
+															? "bg-cyan-500/10 border-cyan-500/40 text-cyan-700 dark:text-cyan-300 font-semibold"
+															: "bg-muted/30 border-border text-foreground hover:bg-muted/60"
+													}`}
+												>
+													<span className="truncate">{ws.name}</span>
+													<span className="text-xs font-mono text-muted-foreground ms-2 shrink-0">
+														{ws.video_ids.length}/10
+													</span>
+												</button>
+											);
+										})}
+									</div>
+								)}
+							</div>
+						)}
+
+						{/* Video Search & List */}
 						<div className="flex flex-col gap-2 shrink-0">
-							<span className="text-xs text-zinc-400 font-medium tracking-wider">
+							<span className="text-xs text-muted-foreground font-semibold tracking-wider">
 								{t.historicalVideoNodes}
 							</span>
 
-							{/* Search Filter Bar */}
 							<div className="relative">
-								<Search className="w-3.5 h-3.5 text-zinc-500 absolute start-2.5 top-1/2 -translate-y-1/2" />
+								<label htmlFor="video-search-input" className="sr-only">
+									{t.searchPlaceholder}
+								</label>
+								<Search
+									className="w-3.5 h-3.5 text-muted-foreground absolute start-2.5 top-1/2 -translate-y-1/2"
+									aria-hidden="true"
+								/>
 								<input
+									id="video-search-input"
 									type="text"
 									value={searchQuery}
 									onChange={(e) => setSearchQuery(e.target.value)}
 									placeholder={t.searchPlaceholder}
-									className="w-full ps-8 pe-3 py-1.5 text-xs rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800/80 focus:outline-none focus:border-accent-cyan text-zinc-800 dark:text-zinc-200 placeholder-zinc-500 transition-colors duration-300"
+									className="w-full ps-8 pe-3 py-1.5 text-xs rounded-lg bg-muted/60 border border-input focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan text-foreground placeholder-muted-foreground transition-colors"
 								/>
 							</div>
 						</div>
 
 						{filteredVideos.length === 0 ? (
-							<div className="text-sm text-zinc-500 italic p-4 text-center">
+							<div className="text-xs text-muted-foreground italic p-4 text-center">
 								{searchQuery ? t.noMatchingVideos : t.noVideosIngested}
 							</div>
 						) : (
-							<div className="flex flex-col gap-1.5">
+							<div className="flex flex-col gap-2">
 								{filteredVideos.map((vid) => {
-									const isSelected = vid.id === selectedVideoId;
+									const isSelected =
+										vid.id === selectedVideoId && !selectedWorkspaceId;
 									const isProcessing =
 										vid.status !== "completed" && vid.status !== "failed";
 
 									return (
-										// biome-ignore lint/a11y/useSemanticElements: custom interactive card component
 										<div
 											key={vid.id}
-											role="button"
-											tabIndex={0}
-											onClick={() => onSelectVideo(vid)}
-											onKeyDown={(e) => {
-												if (e.key === "Enter" || e.key === " ") {
-													onSelectVideo(vid);
-												}
-											}}
-											className={`w-full text-start p-3 rounded-lg border text-sm transition flex flex-col gap-1.5 group/card cursor-pointer relative ${
+											className={`w-full text-start p-3 rounded-xl border text-sm transition flex flex-col gap-1.5 group/card relative ${
 												isSelected
-													? "bg-accent-cyan/10 border-accent-cyan/40 text-accent-cyan"
-													: "bg-zinc-100/50 dark:bg-zinc-900/20 border-zinc-200 dark:border-zinc-800/40 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-900/60"
+													? "bg-cyan-500/10 border-cyan-500/40 text-cyan-800 dark:text-cyan-300"
+													: "bg-muted/30 border-border text-foreground hover:bg-muted/60"
 											}`}
 										>
 											<div className="flex items-center justify-between gap-2 w-full">
-												<div className="flex items-center gap-2 font-medium truncate flex-1 min-w-0">
-													<Film className="w-4 h-4 shrink-0 text-zinc-400 group-hover/card:text-accent-cyan transition" />
+												<button
+													type="button"
+													onClick={() => onSelectVideo(vid)}
+													className="flex items-center gap-2 font-medium truncate flex-1 min-w-0 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan rounded"
+												>
+													<Film
+														className="w-4 h-4 shrink-0 text-muted-foreground group-hover/card:text-accent-cyan transition"
+														aria-hidden="true"
+													/>
 													<span className="truncate">
 														{vid.title || vid.youtube_id}
 													</span>
-												</div>
+												</button>
 
-												{/* Delete Button (Only for non-default videos) */}
-												{!["dQw4w9WgXcQ", "-9bo8HlSxwQ"].includes(
-													vid.youtube_id,
-												) && (
+												{!DEFAULT_YT_IDS.has(vid.youtube_id) && (
 													<button
 														type="button"
-														onClick={(e) => {
-															e.stopPropagation();
-															setVideoToDelete(vid);
-														}}
-														className="opacity-0 group-hover/card:opacity-100 p-1 rounded hover:bg-red-950/20 text-zinc-500 hover:text-red-400 transition"
-														title="Delete video node"
+														onClick={() => setVideoToDelete(vid)}
+														aria-label={`Delete ${vid.title || vid.youtube_id}`}
+														className="opacity-100 lg:opacity-0 lg:group-hover/card:opacity-100 focus-visible:opacity-100 p-1.5 rounded-lg hover:bg-rose-500/15 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
 													>
-														<Trash2 className="w-3.5 h-3.5" />
+														<Trash2
+															className="w-3.5 h-3.5"
+															aria-hidden="true"
+														/>
 													</button>
 												)}
 											</div>
+
 											<div className="flex justify-between items-center text-xs w-full">
-												<span className="text-zinc-500 font-mono text-[10px]">
+												<span className="text-muted-foreground font-mono">
 													ID: {vid.youtube_id}
 												</span>
 
-												{/* Status Indicator */}
 												<div className="flex items-center gap-1.5">
 													<span
-														className={`relative flex h-2 w-2 ${isProcessing ? "animate-pulse" : ""}`}
-													>
-														<span
-															className={`relative inline-flex rounded-full h-2 w-2 ${
-																vid.status === "completed"
-																	? "bg-emerald-500"
-																	: vid.status === "failed"
-																		? "bg-rose-500"
-																		: "bg-amber-500"
-															}`}
-														/>
-													</span>
-													<span
-														className={`text-[9px] uppercase font-bold tracking-wider ${
+														aria-hidden="true"
+														className={`inline-flex rounded-full h-2 w-2 ${
 															vid.status === "completed"
-																? "text-emerald-400"
+																? "bg-emerald-500"
 																: vid.status === "failed"
-																	? "text-rose-400"
-																	: "text-amber-400"
+																	? "bg-rose-500"
+																	: "bg-amber-500"
+														} ${isProcessing ? "animate-pulse" : ""}`}
+													/>
+													<span
+														className={`text-xs uppercase font-semibold tracking-wide ${
+															vid.status === "completed"
+																? "text-emerald-700 dark:text-emerald-400"
+																: vid.status === "failed"
+																	? "text-rose-700 dark:text-rose-400"
+																	: "text-amber-700 dark:text-amber-400"
 														}`}
 													>
 														{vid.status}
 													</span>
 												</div>
 											</div>
+
 											{vid.status === "failed" && (
 												<button
 													type="button"
-													onClick={(e) => {
-														e.stopPropagation();
-														setManualPasteVideo(vid);
-													}}
-													className="mt-2 text-[10px] w-full py-1.5 rounded bg-rose-500/10 dark:bg-rose-500/20 border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-accent-cyan hover:text-white dark:hover:bg-accent-cyan dark:hover:text-white hover:border-accent-cyan transition flex items-center justify-center font-medium gap-1"
+													onClick={() => setManualPasteVideo(vid)}
+													className="mt-1 text-xs w-full min-h-[36px] py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-400 hover:bg-accent-cyan hover:text-zinc-950 hover:border-accent-cyan transition flex items-center justify-center font-medium gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 												>
-													<Plus className="w-3 h-3" />
+													<Plus className="w-3.5 h-3.5" aria-hidden="true" />
 													<span>
 														{isRtl ? "إدخال نص يدوي" : "Paste Transcript"}
 													</span>
@@ -373,12 +488,15 @@ export default function ControlDrawer({
 					</div>
 				</ScrollArea>
 
-				{/* Mobile-only Actions Footer (Visible only below lg screen width) */}
-				<div className="lg:hidden p-4 border-t border-zinc-200 dark:border-zinc-800/60 bg-zinc-950/20 backdrop-blur-md flex flex-col gap-3 shrink-0">
+				{/* Mobile-only Footer Actions */}
+				<div className="lg:hidden p-4 border-t border-border bg-muted/20 flex flex-col gap-3 shrink-0">
 					{selectedVideoId && (
-						<div className="flex items-center gap-2 text-xs bg-zinc-100/60 dark:bg-zinc-900/60 px-3 py-1.5 rounded border border-zinc-200 dark:border-zinc-800/80">
-							<Library className="w-3.5 h-3.5 text-accent-cyan" />
-							<span className="font-mono text-zinc-600 dark:text-zinc-400">
+						<div className="flex items-center gap-2 text-xs bg-muted/60 px-3 py-2 rounded-lg border border-border">
+							<Library
+								className="w-3.5 h-3.5 text-accent-cyan shrink-0"
+								aria-hidden="true"
+							/>
+							<span className="font-mono text-muted-foreground truncate">
 								{t.activeYtId}:{" "}
 								{videos.find((v) => v.id === selectedVideoId)?.youtube_id || ""}
 							</span>
@@ -387,14 +505,17 @@ export default function ControlDrawer({
 					<div className="grid grid-cols-2 gap-2">
 						<Link
 							href={`/${locale}/roadmap`}
-							className="flex items-center justify-center gap-1.5 text-xs font-semibold py-2 px-3 rounded-full border border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900/50 text-zinc-700 dark:text-zinc-300 transition"
+							className="min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-semibold py-2 px-3 rounded-lg border border-border bg-muted/50 text-foreground"
 						>
-							<BrainCircuit className="w-3.5 h-3.5 text-accent-cyan" />
+							<BrainCircuit
+								className="w-3.5 h-3.5 text-accent-cyan"
+								aria-hidden="true"
+							/>
 							<span>{locale === "ar" ? "خريطة الطريق" : "Roadmap"}</span>
 						</Link>
 						<Link
 							href={locale === "en" ? "/ar" : "/en"}
-							className="flex items-center justify-center gap-1.5 text-xs font-semibold py-2 px-3 rounded-full border border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900/50 text-zinc-700 dark:text-zinc-300 transition"
+							className="min-h-[44px] flex items-center justify-center gap-1.5 text-xs font-semibold py-2 px-3 rounded-lg border border-border bg-muted/50 text-foreground"
 						>
 							{t.languageLabel}
 						</Link>
@@ -406,12 +527,8 @@ export default function ControlDrawer({
 						}
 						target="_blank"
 						rel="noopener noreferrer"
-						className="flex items-center justify-center gap-2 text-xs font-semibold py-2 px-4 rounded-full border border-cyan-300 dark:border-cyan-500/30 bg-cyan-50 dark:bg-cyan-950/20 text-cyan-700 dark:text-cyan-400 hover:bg-cyan-100 dark:hover:bg-cyan-950/40 transition-all duration-300"
+						className="min-h-[44px] flex items-center justify-center gap-2 text-xs font-semibold py-2 px-4 rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-400"
 					>
-						<span className="relative flex h-2 w-2">
-							<span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-							<span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-500"></span>
-						</span>
 						{t.buyMeCoffee}
 					</a>
 				</div>
@@ -419,77 +536,80 @@ export default function ControlDrawer({
 				<Footer locale={locale} minimal />
 			</div>
 
-			{/* Expand/Collapse border toggle handle button */}
+			{/* Desktop-only collapse pill */}
 			<button
 				type="button"
 				onClick={onToggleOpen}
-				className={`hidden lg:flex absolute top-1/2 -translate-y-1/2 z-50 w-5 h-10 rounded-full border border-zinc-800/80 bg-zinc-950/90 text-zinc-400 hover:text-white transition shadow-md items-center justify-center ${
-					isRtl ? "left-[-10px]" : "right-[-10px]"
+				aria-label={
+					isOpen ? "Collapse sources drawer" : "Expand sources drawer"
+				}
+				className={`hidden lg:flex absolute top-1/2 -translate-y-1/2 z-50 w-5 h-10 rounded-full border border-border bg-card/90 text-muted-foreground hover:text-foreground transition shadow-md items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan ${
+					isRtl ? "-left-2.5" : "-right-2.5"
 				}`}
 			>
 				{isOpen ? (
 					isRtl ? (
-						<ChevronRight className="w-3.5 h-3.5" />
+						<ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
 					) : (
-						<ChevronLeft className="w-3.5 h-3.5" />
+						<ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
 					)
 				) : isRtl ? (
-					<ChevronLeft className="w-3.5 h-3.5" />
+					<ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
 				) : (
-					<ChevronRight className="w-3.5 h-3.5" />
+					<ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
 				)}
 			</button>
 
-			{/* Custom Delete Confirmation Modal */}
+			{/* Delete Confirmation Modal */}
 			<Dialog
 				open={videoToDelete !== null}
 				onOpenChange={(open) => !open && setVideoToDelete(null)}
 			>
 				<DialogContent
 					showCloseButton={false}
-					className="max-w-md p-6 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 shadow-2xl rounded-2xl flex flex-col gap-4"
+					className="max-w-md p-6 bg-popover border border-border shadow-2xl rounded-2xl flex flex-col gap-4"
 				>
 					{videoToDelete && (
 						<>
-							<div className="flex justify-between items-center pb-2 border-b border-zinc-200 dark:border-zinc-800">
-								<div className="flex items-center gap-2 text-red-500 font-sans">
-									<AlertTriangle className="w-5 h-5" />
-									<h2 className="text-md font-semibold text-zinc-800 dark:text-zinc-100">
+							<div className="flex justify-between items-center pb-2 border-b border-border gap-2">
+								<div className="flex items-center gap-2 text-rose-600 dark:text-rose-400">
+									<AlertTriangle className="w-5 h-5" aria-hidden="true" />
+									<DialogTitle className="text-base font-semibold text-foreground">
 										{isRtl ? "حذف عقدة الفيديو" : "Delete Video Node"}
-									</h2>
+									</DialogTitle>
 								</div>
 								<button
 									type="button"
 									onClick={() => setVideoToDelete(null)}
-									className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-900 rounded text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition"
+									aria-label="Close delete dialog"
+									className="p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 								>
-									<X className="w-4 h-4" />
+									<X className="w-4 h-4" aria-hidden="true" />
 								</button>
 							</div>
 
-							<div className="text-xs text-zinc-700 dark:text-zinc-350 leading-relaxed flex flex-col gap-2 text-start">
-								<p>
-									{isRtl
-										? "هل أنت متأكد من حذف عقدة هذا الفيديو وجميع المتجهات الدلالية الخاصة بها؟"
-										: "Are you sure you want to delete this historical video node and all its semantic vectors?"}
-								</p>
-								<p className="font-mono bg-zinc-100 dark:bg-zinc-900 p-2 rounded text-zinc-650 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-800/60 truncate">
-									{videoToDelete.title || videoToDelete.youtube_id}
-								</p>
-							</div>
+							<DialogDescription className="text-xs text-muted-foreground leading-relaxed text-start">
+								{isRtl
+									? "هل أنت متأكد من حذف عقدة هذا الفيديو وجميع المتجهات الدلالية الخاصة بها؟"
+									: "Are you sure you want to delete this historical video node and all its semantic vectors?"}
+							</DialogDescription>
+
+							<p className="font-mono text-xs bg-muted p-2.5 rounded-lg text-foreground border border-border truncate">
+								{videoToDelete.title || videoToDelete.youtube_id}
+							</p>
 
 							<div className="flex gap-3 mt-2">
 								<button
 									type="button"
 									onClick={() => setVideoToDelete(null)}
-									className="flex-1 py-2 text-sm rounded-lg font-semibold border border-zinc-300 dark:border-zinc-850 bg-zinc-50 dark:bg-zinc-900/50 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
+									className="flex-1 min-h-[44px] lg:min-h-0 py-2 text-sm rounded-lg font-semibold border border-border bg-muted/50 text-foreground hover:bg-muted transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 								>
 									{isRtl ? "إلغاء" : "Cancel"}
 								</button>
 								<button
 									type="button"
 									onClick={confirmDeleteVideo}
-									className="flex-1 py-2 text-sm rounded-lg font-semibold bg-red-600 hover:bg-red-700 text-white transition"
+									className="flex-1 min-h-[44px] lg:min-h-0 py-2 text-sm rounded-lg font-semibold bg-rose-600 hover:bg-rose-700 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
 								>
 									{isRtl ? "حذف" : "Delete"}
 								</button>
@@ -499,7 +619,7 @@ export default function ControlDrawer({
 				</DialogContent>
 			</Dialog>
 
-			{/* Custom Manual Ingestion Modal */}
+			{/* Manual Transcript Ingestion Modal */}
 			<Dialog
 				open={manualPasteVideo !== null}
 				onOpenChange={(open) => {
@@ -512,18 +632,18 @@ export default function ControlDrawer({
 			>
 				<DialogContent
 					showCloseButton={false}
-					className="max-w-xl p-6 bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 shadow-2xl rounded-2xl flex flex-col gap-4 text-start"
+					className="max-w-xl p-6 bg-popover border border-border shadow-2xl rounded-2xl flex flex-col gap-4 text-start"
 				>
 					{manualPasteVideo && (
 						<>
-							<div className="flex justify-between items-center pb-2 border-b border-zinc-200 dark:border-zinc-800">
-								<div className="flex items-center gap-2 text-accent-cyan font-sans">
-									<Plus className="w-5 h-5 animate-pulse" />
-									<h2 className="text-md font-semibold text-zinc-800 dark:text-zinc-100">
+							<div className="flex justify-between items-center pb-2 border-b border-border gap-2">
+								<div className="flex items-center gap-2 text-accent-cyan">
+									<Plus className="w-5 h-5" aria-hidden="true" />
+									<DialogTitle className="text-base font-semibold text-foreground">
 										{isRtl
 											? "إدخال نص تفريغ يدوي"
 											: "Manual Transcript Ingestion"}
-									</h2>
+									</DialogTitle>
 								</div>
 								<button
 									type="button"
@@ -532,53 +652,34 @@ export default function ControlDrawer({
 										setTranscriptInput("");
 										setManualError("");
 									}}
-									className="p-1 hover:bg-zinc-100 dark:hover:bg-zinc-900 rounded text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition"
+									aria-label="Close manual transcript dialog"
+									className="p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 								>
-									<X className="w-4 h-4" />
+									<X className="w-4 h-4" aria-hidden="true" />
 								</button>
 							</div>
 
-							<div className="text-xs text-zinc-650 dark:text-zinc-400 leading-relaxed flex flex-col gap-2 font-sans">
-								<p>
-									{isRtl
-										? "واجهت خوادمنا صعوبة في جلب تفريغ الفيديو تلقائيًا من YouTube. يمكنك المتابعة بنسخ تفريغ الفيديو يدويًا من YouTube ولصقه أدناه:"
-										: "Our servers were rate-limited or blocked by YouTube. You can bypass this by copying and pasting the transcript manually:"}
-								</p>
-								<div className="bg-zinc-100 dark:bg-zinc-900/50 p-3 rounded-lg border border-zinc-200 dark:border-zinc-850 flex flex-col gap-1">
-									<span className="font-semibold text-zinc-750 dark:text-zinc-300">
-										{isRtl ? "كيفية الحصول على النص:" : "Instructions:"}
-									</span>
-									<ul className="list-disc list-inside space-y-1 mt-1 text-[11px] text-zinc-650 dark:text-zinc-450">
-										<li>
-											<a
-												href={`https://www.youtube.com/watch?v=${manualPasteVideo.youtube_id}`}
-												target="_blank"
-												rel="noopener noreferrer"
-												className="text-accent-cyan hover:underline font-semibold"
-											>
-												{isRtl
-													? "افتح الفيديو على YouTube ↗"
-													: "Open video on YouTube ↗"}
-											</a>
-										</li>
-										<li>
-											{isRtl
-												? "من تفاصيل الفيديو، انقر على 'عرض التفريغ' (Show Transcript)."
-												: "In the description section, click 'Show transcript'."}
-										</li>
-										<li>
-											{isRtl
-												? "انسخ النص بأكمله (سواء كان يحتوي على طوابع زمنية أم لا) والصقه أدناه."
-												: "Copy the entire text (both with/without timestamps) and paste it below."}
-										</li>
-									</ul>
-								</div>
+							<DialogDescription className="text-xs text-muted-foreground leading-relaxed">
+								{isRtl
+									? "واجهت خوادمنا صعوبة في جلب تفريغ الفيديو تلقائيًا. يمكنك لصق النص يدويًا أدناه:"
+									: "Our servers could not fetch the transcript automatically. Paste the YouTube transcript below to index it:"}
+							</DialogDescription>
+
+							<div className="bg-muted/50 p-3 rounded-lg border border-border text-xs text-muted-foreground">
+								<a
+									href={`https://www.youtube.com/watch?v=${manualPasteVideo.youtube_id}`}
+									target="_blank"
+									rel="noopener noreferrer"
+									className="text-cyan-700 dark:text-cyan-400 hover:underline font-semibold"
+								>
+									{isRtl ? "افتح الفيديو على YouTube" : "Open video on YouTube"}
+								</a>
 							</div>
 
 							<div className="flex flex-col gap-2">
 								<label
 									htmlFor="transcript-paste"
-									className="text-xs text-zinc-400 font-medium"
+									className="text-xs text-foreground font-medium"
 								>
 									{isRtl ? "نص التفريغ الملصق:" : "Pasted Transcript Text:"}
 								</label>
@@ -592,13 +693,18 @@ export default function ControlDrawer({
 											? "0:00\nمرحباً بكم في هذا الفيديو...\n0:05\nاليوم سنتحدث عن..."
 											: "0:00\nNever gonna give you up\n0:02\nNever gonna let you down"
 									}
-									className="w-full px-3 py-2 text-xs rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-800 focus:outline-none focus:border-accent-cyan text-zinc-800 dark:text-zinc-200 placeholder-zinc-500 font-mono leading-normal resize-none"
+									className="w-full px-3 py-2 text-xs rounded-lg bg-muted/50 border border-input focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan text-foreground font-mono leading-normal resize-none"
 									disabled={isSubmittingManual}
 								/>
 							</div>
 
 							{manualError && (
-								<p className="text-xs text-red-400 mt-1">{manualError}</p>
+								<p
+									role="alert"
+									className="text-xs text-rose-600 dark:text-rose-400"
+								>
+									{manualError}
+								</p>
 							)}
 
 							<div className="flex gap-3 mt-2">
@@ -609,7 +715,7 @@ export default function ControlDrawer({
 										setTranscriptInput("");
 										setManualError("");
 									}}
-									className="flex-grow py-2 text-sm rounded-lg font-semibold border border-zinc-350 dark:border-zinc-850 bg-zinc-50 dark:bg-zinc-900/50 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
+									className="flex-1 min-h-[44px] lg:min-h-0 py-2 text-sm rounded-lg font-semibold border border-border bg-muted/50 text-foreground hover:bg-muted transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 									disabled={isSubmittingManual}
 								>
 									{isRtl ? "إلغاء" : "Cancel"}
@@ -617,12 +723,15 @@ export default function ControlDrawer({
 								<button
 									type="button"
 									onClick={handleManualSubmit}
-									className="flex-grow py-2 text-sm rounded-lg font-semibold bg-accent-cyan hover:bg-accent-cyan/85 text-white transition flex items-center justify-center gap-1.5 disabled:opacity-50"
+									className="flex-1 min-h-[44px] lg:min-h-0 py-2 text-sm rounded-lg font-semibold bg-accent-cyan hover:bg-cyan-400 text-zinc-950 transition flex items-center justify-center gap-1.5 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 									disabled={isSubmittingManual || !transcriptInput.trim()}
 								>
 									{isSubmittingManual ? (
 										<>
-											<Loader2 className="w-4 h-4 animate-spin" />
+											<Loader2
+												className="w-4 h-4 animate-spin"
+												aria-hidden="true"
+											/>
 											<span>{isRtl ? "جاري الإدخال..." : "Ingesting..."}</span>
 										</>
 									) : (
@@ -636,6 +745,8 @@ export default function ControlDrawer({
 					)}
 				</DialogContent>
 			</Dialog>
-		</motion.div>
+		</motion.aside>
 	);
 }
+
+export default ControlDrawer;

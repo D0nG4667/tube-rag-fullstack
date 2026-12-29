@@ -26,7 +26,7 @@ function SheetOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) {
 		<DialogPrimitive.Backdrop
 			data-slot="sheet-overlay"
 			className={cn(
-				"fixed inset-0 z-50 bg-black/60 backdrop-blur-xs duration-200 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+				"fixed inset-0 z-50 bg-black/60 backdrop-blur-sm duration-200 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
 				className,
 			)}
 			{...props}
@@ -48,7 +48,7 @@ function SheetContent({
 			<DialogPrimitive.Popup
 				data-slot="sheet-content"
 				className={cn(
-					"fixed top-0 bottom-0 z-50 h-full w-[320px] bg-white dark:bg-zinc-950 p-0 shadow-2xl transition ease-in-out duration-300 data-open:animate-in data-closed:animate-out outline-none",
+					"fixed top-0 bottom-0 z-50 h-full w-[320px] max-w-[90vw] bg-background text-foreground p-0 shadow-2xl transition ease-in-out duration-300 data-open:animate-in data-closed:animate-out outline-none safe-area-inset",
 					side === "left" &&
 						"start-0 data-open:slide-in-from-left data-closed:slide-out-to-left",
 					side === "right" &&
@@ -63,12 +63,13 @@ function SheetContent({
 					render={
 						<Button
 							variant="ghost"
-							className="absolute top-4 end-4 z-50"
+							className="absolute top-3 end-3 z-50 min-h-[44px] min-w-[44px]"
 							size="icon-sm"
+							aria-label="Close drawer"
 						/>
 					}
 				>
-					<XIcon className="w-4 h-4 text-zinc-400 hover:text-white" />
+					<XIcon className="w-4 h-4 text-muted-foreground hover:text-foreground" />
 					<span className="sr-only">Close</span>
 				</DialogPrimitive.Close>
 			</DialogPrimitive.Popup>

@@ -1,16 +1,20 @@
 "use client";
 
 import { forwardRef, useImperativeHandle, useRef } from "react";
-import ReactPlayer from "react-player/youtube";
+import ReactPlayer, { type YouTubeConfig } from "react-player/youtube";
 
 export interface VideoPlayerRef {
 	seekTo: (seconds: number) => void;
 }
 
-interface VideoPlayerProps {
+export interface VideoPlayerProps {
 	youtubeId: string;
 	onProgress?: (state: { playedSeconds: number }) => void;
 }
+
+const YOUTUBE_PLAYER_CONFIG: YouTubeConfig = {
+	playerVars: { autoplay: 1, rel: 0 },
+};
 
 export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
 	({ youtubeId, onProgress }, ref) => {
@@ -18,9 +22,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
 
 		useImperativeHandle(ref, () => ({
 			seekTo: (seconds: number) => {
-				if (playerRef.current) {
-					playerRef.current.seekTo(seconds, "seconds");
-				}
+				playerRef.current?.seekTo(seconds, "seconds");
 			},
 		}));
 
@@ -37,17 +39,10 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
 						controls
 						playing
 						onProgress={onProgress}
-						config={
-							{
-								youtube: {
-									playerVars: { autoplay: 1, rel: 0 },
-								},
-								// biome-ignore lint/suspicious/noExplicitAny: ReactPlayer config types are overly restrictive for playerVars
-							} as any
-						}
+						config={YOUTUBE_PLAYER_CONFIG}
 					/>
 				) : (
-					<div className="text-zinc-500 italic text-sm">
+					<div className="text-zinc-500 italic text-sm px-4 text-center">
 						Select a video from the control drawer to begin.
 					</div>
 				)}

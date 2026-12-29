@@ -104,10 +104,7 @@ export function CustomMarkdown({
 	const applyRegexPass = (
 		nodes: React.ReactNode[],
 		regex: RegExp,
-		renderMatch: (
-			match: RegExpExecArray,
-			keySuffix: string,
-		) => React.ReactNode,
+		renderMatch: (match: RegExpExecArray, keySuffix: string) => React.ReactNode,
 		prefix: string,
 	): React.ReactNode[] =>
 		nodes.flatMap((node, nodeIdx) => {

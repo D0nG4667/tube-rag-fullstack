@@ -17,7 +17,7 @@ export default async function LocaleLayout({
 	const direction = locale === "ar" ? "rtl" : "ltr";
 
 	return (
-		<DirectionProvider dir={direction}>
+		<DirectionProvider direction={direction}>
 			<div lang={locale} dir={direction} className="w-full h-full">
 				{children}
 			</div>

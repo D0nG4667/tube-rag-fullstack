@@ -14,25 +14,29 @@ export function ModeToggle() {
 
 	if (!mounted) {
 		return (
-			<div className="w-8 h-8 rounded-full border border-zinc-800 bg-zinc-900/50" />
+			<div
+				aria-hidden="true"
+				className="w-11 h-11 lg:w-9 lg:h-9 rounded-lg border border-border bg-muted/50"
+			/>
 		);
 	}
 
 	const currentTheme = theme === "system" ? "dark" : theme;
+	const label =
+		currentTheme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
 
 	return (
 		<button
 			type="button"
 			onClick={() => setTheme(currentTheme === "dark" ? "light" : "dark")}
-			className="p-2 rounded-full border border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900/50 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-all duration-300 flex items-center justify-center"
-			title={
-				currentTheme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"
-			}
+			aria-label={label}
+			title={label}
+			className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:w-9 lg:h-9 rounded-lg border border-border bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 		>
 			{currentTheme === "dark" ? (
-				<Sun className="w-4 h-4 text-amber-400" />
+				<Sun className="w-4 h-4 text-amber-400" aria-hidden="true" />
 			) : (
-				<Moon className="w-4 h-4 text-violet-400" />
+				<Moon className="w-4 h-4 text-cyan-600" aria-hidden="true" />
 			)}
 		</button>
 	);

@@ -13,6 +13,7 @@ import {
 	Lock,
 	Network,
 	Radio,
+	Rocket,
 	ShieldCheck,
 	Tv,
 	Users,
@@ -24,7 +25,12 @@ import { useState } from "react";
 import Footer from "@/components/Footer";
 import { ModeToggle } from "@/components/ModeToggle";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogTitle,
+} from "@/components/ui/dialog";
 
 interface RoadmapItem {
 	title: string;
@@ -110,10 +116,10 @@ export default function RoadmapPage() {
 				{
 					title: "Row Level Security (RLS) Policies",
 					titleAr: "سياسات أمان صفوف الجدول (RLS)",
-					desc: "Database layer isolation to secure user nodes, ensuring users can only read and write their own ingested workspaces.",
+					desc: "Database layer isolation enabled across videos, playlists, playlist_videos, and server-only video_chunks.",
 					descAr:
-						"عزل كامل على مستوى قاعدة البيانات لتأمين مساحات العمل وضمان عدم إمكانية قراءة غير البيانات الخاصة بك.",
-					status: "in-dev",
+						"عزل كامل على مستوى قاعدة البيانات مفعل على جميع الجداول الأساسية.",
+					status: "completed",
 					icon: ShieldCheck,
 				},
 				{
@@ -149,7 +155,7 @@ export default function RoadmapPage() {
 					desc: "Periodic frame extraction using vision models to transcribe texts from slide decks, code editors, and diagrams.",
 					descAr:
 						"استخراج دوري لإطارات الفيديو باستخدام نماذج الرؤية لقراءة النصوص من الشرائح، محرر الأكواد، والمخططات.",
-					status: "planned",
+					status: "completed",
 					icon: Eye,
 				},
 				{
@@ -158,7 +164,7 @@ export default function RoadmapPage() {
 					desc: "Inline voice tags support ([laughs], [whispers]) inside generated podcasts to create human-like audio conversations.",
 					descAr:
 						"دعم التعبيرات الصوتية المتطورة (مثل [ضحك]، [همس]) داخل البودكاست لإنشاء مناقشات طبيعية كالبشر.",
-					status: "planned",
+					status: "completed",
 					icon: Radio,
 				},
 				{
@@ -167,7 +173,7 @@ export default function RoadmapPage() {
 					desc: "Downloading and printing high-definition interactive mindmaps as editable SVG vector assets.",
 					descAr:
 						"تنزيل وطباعة خرائط المفاهيم التفاعلية عالية الجودة كملفات متجهة قابلة للتعديل بصيغة SVG.",
-					status: "planned",
+					status: "completed",
 					icon: Network,
 				},
 			],
@@ -211,7 +217,7 @@ export default function RoadmapPage() {
 	];
 
 	return (
-		<div className="relative min-h-screen w-full flex flex-col bg-white dark:bg-[#030303] text-zinc-800 dark:text-zinc-100 overflow-x-hidden selection:bg-cyan-500/30 selection:text-cyan-400 font-sans transition-colors duration-300">
+		<div className="relative min-h-screen w-full flex flex-col bg-background text-foreground overflow-x-hidden selection:bg-cyan-500/30 selection:text-cyan-400 font-sans transition-colors duration-300">
 			{/* Blurred decorative ambient background wrapper */}
 			<div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
 				<div className="absolute top-[-10%] left-[-20%] w-[60vw] h-[60vw] rounded-full bg-cyan-900/10 dark:bg-cyan-900/5 blur-[150px]" />
@@ -225,9 +231,12 @@ export default function RoadmapPage() {
 					<div className="flex items-center gap-3">
 						<Link
 							href={`/${locale}`}
-							className="flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-800 bg-zinc-100/50 dark:bg-zinc-950/40 backdrop-blur-md text-xs font-semibold text-zinc-650 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:border-zinc-400 dark:hover:border-zinc-700 transition duration-300"
+							className="flex items-center gap-2 px-3.5 py-2 rounded-lg border border-border bg-muted/50 backdrop-blur-md text-xs font-semibold text-muted-foreground hover:text-foreground transition duration-300"
 						>
-							<ArrowLeft className={`w-4 h-4 ${isRtl ? "rotate-180" : ""}`} />
+							<ArrowLeft
+								className={`w-4 h-4 ${isRtl ? "rotate-180" : ""}`}
+								aria-hidden="true"
+							/>
 							{isRtl ? "العودة لمساحة العمل" : "Back to Workspace"}
 						</Link>
 
@@ -235,7 +244,7 @@ export default function RoadmapPage() {
 
 						<Link
 							href={locale === "en" ? "/ar/roadmap" : "/en/roadmap"}
-							className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-800 bg-zinc-100/50 dark:bg-zinc-950/40 backdrop-blur-md text-zinc-650 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:border-zinc-400 dark:hover:border-zinc-700 transition"
+							className="text-xs font-semibold px-3 py-2 rounded-lg border border-border bg-muted/50 backdrop-blur-md text-muted-foreground hover:text-foreground transition"
 						>
 							{locale === "en" ? "العربية" : "English"}
 						</Link>
@@ -244,10 +253,10 @@ export default function RoadmapPage() {
 					<button
 						type="button"
 						onClick={() => setIsCoffeeModalOpen(true)}
-						className="flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition duration-300 shadow-lg shadow-amber-500/10"
+						className="min-h-[40px] flex items-center gap-2 px-3.5 py-2 rounded-lg bg-accent-cyan hover:bg-cyan-400 text-zinc-950 text-xs font-bold transition duration-300 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 					>
-						<Coffee className="w-4 h-4" />
-						{isRtl ? "ادعمنا بكوب قهوة ☕" : "Support Our Dev ☕"}
+						<Coffee className="w-4 h-4" aria-hidden="true" />
+						{isRtl ? "ادعمنا بكوب قهوة" : "Support Our Dev"}
 					</button>
 				</div>
 
@@ -273,13 +282,16 @@ export default function RoadmapPage() {
 				<div className="p-6 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/40 backdrop-blur-xl flex flex-col md:flex-row items-center justify-between gap-6 z-10 shadow-xl relative overflow-hidden">
 					<div className="absolute top-0 right-0 w-24 h-24 bg-cyan-500/5 rounded-full blur-2xl pointer-events-none" />
 					<div className="flex flex-col gap-1.5 md:max-w-lg text-center md:text-start">
-						<span className="text-sm font-bold text-zinc-800 dark:text-zinc-100 flex items-center gap-2 justify-center md:justify-start">
-							🚀{" "}
+						<span className="text-sm font-bold text-foreground flex items-center gap-2 justify-center md:justify-start">
+							<Rocket
+								className="w-4 h-4 text-accent-cyan shrink-0"
+								aria-hidden="true"
+							/>
 							{isRtl
 								? "ادعم طموحنا لتسريع البناء"
 								: "Accelerate Our Build Process"}
 						</span>
-						<span className="text-xs text-zinc-650 dark:text-zinc-300 leading-relaxed font-medium">
+						<span className="text-xs text-muted-foreground leading-relaxed font-medium">
 							{isRtl
 								? "نحن نؤمن بالوصول المفتوح والتكنولوجيا اللاسيرفرية. دعمك السخي يغطي تكاليف الاستضافة واستدعاء نماذج الذكاء الاصطناعي ويسرع إصدار الميزات القادمة."
 								: "We believe in open learning tools and high-fidelity tech. Your contributions fund backend operations, API calls, and directly fast-tracks upcoming features."}
@@ -288,10 +300,10 @@ export default function RoadmapPage() {
 					<button
 						type="button"
 						onClick={() => setIsCoffeeModalOpen(true)}
-						className="px-5 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-black transition duration-300 flex items-center gap-2 shadow-lg shadow-amber-500/15 shrink-0"
+						className="min-h-[44px] px-5 py-3 rounded-lg bg-accent-cyan hover:bg-cyan-400 text-zinc-950 text-xs font-bold transition duration-300 flex items-center gap-2 shadow-sm shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 					>
-						<Coffee className="w-4 h-4 fill-zinc-950" />
-						{isRtl ? "دعم وتبرع للمطورين ☕" : "Support Development ☕"}
+						<Coffee className="w-4 h-4" aria-hidden="true" />
+						{isRtl ? "دعم وتبرع للمطورين" : "Support Development"}
 					</button>
 				</div>
 
@@ -309,7 +321,7 @@ export default function RoadmapPage() {
 								? "bg-emerald-500/10 dark:bg-emerald-950/30 border-emerald-500/20 text-emerald-600 dark:text-emerald-400"
 								: phase.status === "in-progress"
 									? "bg-cyan-500/10 dark:bg-cyan-950/30 border-cyan-500/20 text-cyan-600 dark:text-cyan-400"
-									: "bg-zinc-100 dark:bg-zinc-900 border-zinc-250 dark:border-zinc-800 text-zinc-500";
+									: "bg-muted border-border text-muted-foreground";
 
 						const statusText =
 							phase.status === "completed"
@@ -346,13 +358,13 @@ export default function RoadmapPage() {
 												<span className="text-[10px] text-zinc-500 dark:text-zinc-400 font-mono uppercase tracking-widest">
 													{isRtl ? phase.timelineAr : phase.timeline}
 												</span>
-												<h2 className="text-sm font-extrabold uppercase tracking-wide text-zinc-850 dark:text-zinc-100">
+												<h2 className="text-sm font-bold uppercase tracking-wide text-foreground">
 													{isRtl ? phase.phaseTitleAr : phase.phaseTitle}
 												</h2>
 											</div>
 											<Badge
 												variant="outline"
-												className={`px-2 py-0.5 rounded border text-[9px] font-bold uppercase tracking-wider ${statusColor}`}
+												className={`px-2 py-0.5 rounded-full border text-xs font-semibold uppercase tracking-wider ${statusColor}`}
 											>
 												{statusText}
 											</Badge>
@@ -380,29 +392,32 @@ export default function RoadmapPage() {
 														? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 dark:bg-emerald-950/20"
 														: item.status === "in-dev"
 															? "text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 dark:bg-cyan-950/20 animate-pulse"
-															: "text-zinc-500 bg-zinc-100 dark:bg-zinc-900/50 border border-zinc-250 dark:border-zinc-800/60";
+															: "text-muted-foreground bg-muted border border-border";
 
 												return (
 													<div
 														key={item.title}
 														className="flex items-start gap-3"
 													>
-														<div className="p-2 rounded bg-zinc-150 dark:bg-zinc-850 text-cyan-600 dark:text-cyan-400 border border-zinc-250 dark:border-zinc-800 shrink-0">
-															<ItemIcon className="w-4 h-4" />
+														<div className="p-2 rounded-lg bg-muted text-accent-cyan border border-border shrink-0">
+															<ItemIcon
+																className="w-4 h-4"
+																aria-hidden="true"
+															/>
 														</div>
 														<div className="flex-1 flex flex-col gap-0.5">
 															<div className="flex items-center gap-2 flex-wrap">
-																<h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+																<h3 className="text-xs font-bold text-foreground">
 																	{isRtl ? item.titleAr : item.title}
 																</h3>
 																<Badge
 																	variant="outline"
-																	className={`px-1.5 py-0.5 rounded text-[8px] font-semibold ${itemStatusColor}`}
+																	className={`px-1.5 py-0.5 rounded-full text-xs font-semibold ${itemStatusColor}`}
 																>
 																	{itemStatusText}
 																</Badge>
 															</div>
-															<p className="text-[11px] text-zinc-650 dark:text-zinc-350 leading-normal font-medium">
+															<p className="text-xs text-muted-foreground leading-normal">
 																{isRtl ? item.descAr : item.desc}
 															</p>
 														</div>
@@ -434,45 +449,41 @@ export default function RoadmapPage() {
 			<Dialog open={isCoffeeModalOpen} onOpenChange={setIsCoffeeModalOpen}>
 				<DialogContent
 					showCloseButton={false}
-					className="bg-zinc-950 border border-zinc-800 rounded-2xl max-w-sm w-full p-6 shadow-2xl relative"
+					className="bg-popover border border-border rounded-2xl max-w-sm w-full p-6 shadow-2xl relative"
 				>
 					<button
 						type="button"
 						onClick={() => setIsCoffeeModalOpen(false)}
-						className="absolute top-4 right-4 p-1 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer"
+						aria-label="Close support dialog"
+						className="absolute top-4 end-4 p-1.5 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 					>
-						<X className="w-4 h-4" />
+						<X className="w-4 h-4" aria-hidden="true" />
 					</button>
 					<div className="flex flex-col items-center text-center space-y-3">
-						<div className="w-12 h-12 rounded-full bg-amber-950/50 border border-amber-800/40 flex items-center justify-center shadow-inner">
-							<Coffee className="w-6 h-6 text-amber-400" />
+						<div className="w-12 h-12 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center shadow-inner">
+							<Coffee className="w-6 h-6 text-accent-cyan" aria-hidden="true" />
 						</div>
-						<h3 className="text-lg font-bold text-white">
+						<DialogTitle className="text-lg font-bold text-foreground">
 							{isRtl ? "دعم عملنا" : "Support our work"}
-						</h3>
-						<p className="text-xs text-zinc-300 leading-relaxed">
+						</DialogTitle>
+						<DialogDescription className="text-xs text-muted-foreground leading-relaxed">
 							{isRtl
-								? "نشكرك على رغبتك في دعم مساعد TubeRAG! ☕"
-								: "Thank you for wanting to support TubeRAG! ☕"}
-						</p>
-						<p className="text-xs text-zinc-400 leading-relaxed">
-							{isRtl
-								? "دعمك يساعد في تسريع المرحلة التالية من خريطة الطريق الخاصة بنا."
-								: "Your support helps power the next phase of our strategic roadmap."}
-						</p>
+								? "نشكرك على رغبتك في دعم مساعد TubeRAG! دعمك يساعد في تسريع المرحلة التالية من خريطة الطريق الخاصة بنا."
+								: "Thank you for wanting to support TubeRAG! Your support helps power the next phase of our strategic roadmap."}
+						</DialogDescription>
 						<a
 							href={coffeeUrl}
 							target="_blank"
 							rel="noopener noreferrer"
-							className="w-full mt-2 py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold rounded-xl transition-all duration-200 cursor-pointer flex items-center justify-center gap-1.5 shadow-md shadow-amber-950/30"
+							className="w-full min-h-[44px] mt-2 py-2 bg-accent-cyan hover:bg-cyan-400 text-zinc-950 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 						>
-							<Coffee className="w-3.5 h-3.5 animate-bounce" />
-							{isRtl ? "دعم المساهمين ☕" : "Support Gabcares ☕"}
+							<Coffee className="w-3.5 h-3.5" aria-hidden="true" />
+							{isRtl ? "دعم المساهمين" : "Support Gabcares"}
 						</a>
 						<button
 							type="button"
 							onClick={() => setIsCoffeeModalOpen(false)}
-							className="w-full py-2 bg-zinc-900 hover:bg-zinc-850 text-zinc-300 text-xs font-semibold rounded-xl transition-all duration-200 cursor-pointer"
+							className="w-full min-h-[44px] py-2 bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold rounded-lg transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 						>
 							{isRtl ? "حسناً، شكراً!" : "Got it, thanks!"}
 						</button>

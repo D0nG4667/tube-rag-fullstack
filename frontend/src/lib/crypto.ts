@@ -9,14 +9,20 @@ function arrayBufferToBase64(buffer: Uint8Array): string {
 	return window.btoa(binary);
 }
 
-function base64ToArrayBuffer(base64: string): Uint8Array {
+function base64ToArrayBuffer(base64: string): Uint8Array<ArrayBuffer> {
 	const binaryString = window.atob(base64);
 	const len = binaryString.length;
-	const bytes = new Uint8Array(len);
+	const bytes = new Uint8Array(new ArrayBuffer(len));
 	for (let i = 0; i < len; i++) {
 		bytes[i] = binaryString.charCodeAt(i);
 	}
 	return bytes;
+}
+
+interface EncryptedEnvelope {
+	salt: string;
+	iv: string;
+	ciphertext: string;
 }
 
 export async function encryptApiKey(
@@ -24,8 +30,10 @@ export async function encryptApiKey(
 	passphrase: string,
 ): Promise<string> {
 	const encoder = new TextEncoder();
-	const salt = window.crypto.getRandomValues(new Uint8Array(16));
-	const iv = window.crypto.getRandomValues(new Uint8Array(12));
+	const salt = new Uint8Array(new ArrayBuffer(16));
+	const iv = new Uint8Array(new ArrayBuffer(12));
+	window.crypto.getRandomValues(salt);
+	window.crypto.getRandomValues(iv);
 
 	const passwordKey = await window.crypto.subtle.importKey(
 		"raw",
@@ -38,7 +46,7 @@ export async function encryptApiKey(
 	const aesKey = await window.crypto.subtle.deriveKey(
 		{
 			name: "PBKDF2",
-			salt: salt as any,
+			salt,
 			iterations: 100000,
 			hash: "SHA-256",
 		},
@@ -51,13 +59,13 @@ export async function encryptApiKey(
 	const ciphertext = await window.crypto.subtle.encrypt(
 		{
 			name: "AES-GCM",
-			iv: iv as any,
+			iv,
 		},
 		aesKey,
 		encoder.encode(apiKey),
 	);
 
-	const envelope = {
+	const envelope: EncryptedEnvelope = {
 		salt: arrayBufferToBase64(salt),
 		iv: arrayBufferToBase64(iv),
 		ciphertext: arrayBufferToBase64(new Uint8Array(ciphertext)),
@@ -73,7 +81,9 @@ export async function decryptApiKey(
 	const decoder = new TextDecoder();
 	const encoder = new TextEncoder();
 
-	const envelope = JSON.parse(window.atob(encodedEnvelope));
+	const envelope = JSON.parse(
+		window.atob(encodedEnvelope),
+	) as EncryptedEnvelope;
 	const salt = base64ToArrayBuffer(envelope.salt);
 	const iv = base64ToArrayBuffer(envelope.iv);
 	const ciphertext = base64ToArrayBuffer(envelope.ciphertext);
@@ -89,7 +99,7 @@ export async function decryptApiKey(
 	const aesKey = await window.crypto.subtle.deriveKey(
 		{
 			name: "PBKDF2",
-			salt: salt as any,
+			salt,
 			iterations: 100000,
 			hash: "SHA-256",
 		},
@@ -102,10 +112,10 @@ export async function decryptApiKey(
 	const decrypted = await window.crypto.subtle.decrypt(
 		{
 			name: "AES-GCM",
-			iv: iv as any,
+			iv,
 		},
 		aesKey,
-		ciphertext as any,
+		ciphertext,
 	);
 
 	return decoder.decode(decrypted);

@@ -101,9 +101,7 @@ export function ChatPanel({
 	const [hoveredSlideUrl, setHoveredSlideUrl] = useState<string | null>(null);
 	const [mousePos, setMousePos] = useState({ left: 0, top: 0 });
 
-	const targetScopeKey = workspaceId
-		? `ws:${workspaceId}`
-		: `vid:${videoId}`;
+	const targetScopeKey = workspaceId ? `ws:${workspaceId}` : `vid:${videoId}`;
 
 	// Reset conversation, clear hover preview, and abort in-flight request when target video/workspace changes
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset intentionally whenever target scope or locale changes
@@ -235,6 +233,7 @@ export function ChatPanel({
 						top: mousePos.top,
 					}}
 				>
+					{/* biome-ignore lint/performance/noImgElement: dynamic external Supabase Storage slide preview thumbnail */}
 					<img
 						src={hoveredSlideUrl}
 						alt="Slide Preview"

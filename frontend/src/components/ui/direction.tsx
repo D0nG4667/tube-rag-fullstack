@@ -1,5 +1,5 @@
 "use client";
 
-import { DirectionProvider } from "@radix-ui/react-direction";
+import { DirectionProvider } from "@base-ui/react/direction-provider";
 
 export { DirectionProvider };

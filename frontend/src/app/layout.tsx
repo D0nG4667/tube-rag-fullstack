@@ -1,11 +1,27 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { Geist } from "next/font/google";
+import { Aref_Ruqaa, Caveat, Inter } from "next/font/google";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-const geist = Geist({ subsets: ["latin"], variable: "--font-sans" });
+const inter = Inter({
+	subsets: ["latin"],
+	weight: ["300", "400", "500", "600", "700"],
+	variable: "--font-sans",
+});
+
+const caveat = Caveat({
+	subsets: ["latin"],
+	weight: ["400", "500", "600", "700"],
+	variable: "--font-caveat",
+});
+
+const arefRuqaa = Aref_Ruqaa({
+	subsets: ["arabic"],
+	weight: ["400", "700"],
+	variable: "--font-aref-ruqaa",
+});
 
 export const metadata: Metadata = {
 	title: "TubeRAG - AI Video Analysis & Chat Engine",
@@ -52,22 +68,15 @@ export default function RootLayout({
 		<html
 			lang="en"
 			suppressHydrationWarning
-			className={cn("font-sans", geist.variable)}
+			className={cn(
+				"font-sans",
+				inter.variable,
+				caveat.variable,
+				arefRuqaa.variable,
+			)}
 		>
-			<head>
-				<link rel="preconnect" href="https://fonts.googleapis.com" />
-				<link
-					rel="preconnect"
-					href="https://fonts.gstatic.com"
-					crossOrigin="anonymous"
-				/>
-				<link
-					href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Caveat:wght@400;500;600;700&family=Aref+Ruqaa:wght@400;700&display=swap"
-					rel="stylesheet"
-				/>
-			</head>
 			<body
-				className="antialiased bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-300"
+				className="antialiased bg-background text-foreground transition-colors duration-300"
 				suppressHydrationWarning
 			>
 				<ThemeProvider

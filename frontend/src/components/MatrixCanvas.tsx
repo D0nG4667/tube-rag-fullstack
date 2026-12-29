@@ -1,16 +1,20 @@
 "use client";
 
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { gsap } from "gsap";
 import { useTheme } from "next-themes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type * as THREE from "three";
+
+const PARTICLE_COUNT = 250;
+const MAX_CONNECTION_DISTANCE = 2.4;
 
 interface ParticleFieldProps {
 	selectedVideoId?: string;
 	isFocused?: boolean;
 	active?: boolean;
 	isLight?: boolean;
+	reducedMotion?: boolean;
 }
 
 function ParticleField({
@@ -18,128 +22,172 @@ function ParticleField({
 	isFocused = false,
 	active = false,
 	isLight = false,
+	reducedMotion = false,
 }: ParticleFieldProps) {
 	const groupRef = useRef<THREE.Group>(null);
-	const pointsRef = useRef<THREE.Points>(null);
 	const lightRef = useRef<THREE.PointLight>(null);
 	const mouseRef = useRef({ x: 0, y: 0 });
 	const zoomOffsetRef = useRef({ z: 0 });
+	const { invalidate } = useThree();
 
-	// Track window mouse movements normalized to [-1, 1] range
-	useEffect(() => {
-		const handleMouseMove = (e: MouseEvent) => {
-			mouseRef.current.x = (e.clientX / window.innerWidth) * 2 - 1;
-			mouseRef.current.y = -(e.clientY / window.innerHeight) * 2 + 1;
-		};
-		window.addEventListener("mousemove", handleMouseMove);
-		return () => window.removeEventListener("mousemove", handleMouseMove);
-	}, []);
-
-	// Trigger GSAP zoom animation when a video is selected
-	useEffect(() => {
-		if (!selectedVideoId) return;
-		gsap.fromTo(
-			zoomOffsetRef.current,
-			{ z: -2.5 },
-			{ z: 0, duration: 1.5, ease: "power2.out" },
-		);
-	}, [selectedVideoId]);
-
-	// Animate light intensity using GSAP directly on three.js light instance
-	useEffect(() => {
-		if (!lightRef.current) return;
-		const baseIntensity = active ? 3.5 : 1.5;
-		const targetIntensity = baseIntensity * (isFocused ? 2.5 : 1.0);
-		gsap.to(lightRef.current, {
-			intensity: targetIntensity,
-			duration: 0.8,
-			ease: "power2.out",
-		});
-	}, [isFocused, active]);
-
-	// Generate positions and theme-aware colors for 250 particles
-	const [positions, colors] = useMemo(() => {
-		const pos = new Float32Array(250 * 3);
-		const cols = new Float32Array(250 * 3);
-		for (let i = 0; i < 250; i++) {
+	// Generate immutable base positions and theme-aware colors
+	const basePositions = useMemo(() => {
+		const pos = new Float32Array(PARTICLE_COUNT * 3);
+		for (let i = 0; i < PARTICLE_COUNT; i++) {
 			pos[i * 3] = (Math.random() - 0.5) * 12;
 			pos[i * 3 + 1] = (Math.random() - 0.5) * 12;
 			pos[i * 3 + 2] = (Math.random() - 0.5) * 12;
+		}
+		return pos;
+	}, []);
 
-			const isCyan = Math.random() > 0.5;
+	const colorFlags = useMemo(() => {
+		const flags = new Uint8Array(PARTICLE_COUNT);
+		for (let i = 0; i < PARTICLE_COUNT; i++) {
+			flags[i] = Math.random() > 0.5 ? 1 : 0;
+		}
+		return flags;
+	}, []);
+
+	const colors = useMemo(() => {
+		const cols = new Float32Array(PARTICLE_COUNT * 3);
+		for (let i = 0; i < PARTICLE_COUNT; i++) {
+			const isCyan = colorFlags[i] === 1;
 			if (isLight) {
-				// High contrast deep colors for light mode: Deep Indigo (#4f46e5) or Deep Teal (#0d9488)
-				cols[i * 3] = isCyan ? 0.05 : 0.31; // R
-				cols[i * 3 + 1] = isCyan ? 0.58 : 0.27; // G
-				cols[i * 3 + 2] = isCyan ? 0.53 : 0.9; // B
+				cols[i * 3] = isCyan ? 0.05 : 0.31;
+				cols[i * 3 + 1] = isCyan ? 0.58 : 0.27;
+				cols[i * 3 + 2] = isCyan ? 0.53 : 0.9;
 			} else {
-				// High contrast neon colors for dark mode: Cyan (#06b6d4) or Violet (#7c3aed)
-				cols[i * 3] = isCyan ? 0.02 : 0.48; // R
-				cols[i * 3 + 1] = isCyan ? 0.71 : 0.22; // G
-				cols[i * 3 + 2] = isCyan ? 0.83 : 0.93; // B
+				cols[i * 3] = isCyan ? 0.02 : 0.48;
+				cols[i * 3 + 1] = isCyan ? 0.71 : 0.22;
+				cols[i * 3 + 2] = isCyan ? 0.83 : 0.93;
 			}
 		}
-		return [pos, cols];
-	}, [isLight]);
+		return cols;
+	}, [colorFlags, isLight]);
 
-	// Pre-calculate line connections between close particles to form a constellation network mesh
 	const [linePositions, lineColors] = useMemo(() => {
-		const maxDistance = 2.4;
 		const linePos: number[] = [];
 		const lineCols: number[] = [];
-		for (let i = 0; i < 250; i++) {
-			const xi = positions[i * 3];
-			const yi = positions[i * 3 + 1];
-			const zi = positions[i * 3 + 2];
-			for (let j = i + 1; j < 250; j++) {
-				const xj = positions[j * 3];
-				const yj = positions[j * 3 + 1];
-				const zj = positions[j * 3 + 2];
+		for (let i = 0; i < PARTICLE_COUNT; i++) {
+			const xi = basePositions[i * 3];
+			const yi = basePositions[i * 3 + 1];
+			const zi = basePositions[i * 3 + 2];
+			for (let j = i + 1; j < PARTICLE_COUNT; j++) {
+				const xj = basePositions[j * 3];
+				const yj = basePositions[j * 3 + 1];
+				const zj = basePositions[j * 3 + 2];
 				const dx = xi - xj;
 				const dy = yi - yj;
 				const dz = zi - zj;
-				const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-				if (dist < maxDistance) {
-					linePos.push(xi, yi, zi);
-					linePos.push(xj, yj, zj);
-					lineCols.push(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]);
-					lineCols.push(colors[j * 3], colors[j * 3 + 1], colors[j * 3 + 2]);
+				if (Math.sqrt(dx * dx + dy * dy + dz * dz) < MAX_CONNECTION_DISTANCE) {
+					linePos.push(xi, yi, zi, xj, yj, zj);
+					lineCols.push(
+						colors[i * 3],
+						colors[i * 3 + 1],
+						colors[i * 3 + 2],
+						colors[j * 3],
+						colors[j * 3 + 1],
+						colors[j * 3 + 2],
+					);
 				}
 			}
 		}
 		return [new Float32Array(linePos), new Float32Array(lineCols)];
-	}, [positions, colors]);
+	}, [basePositions, colors]);
+
+	// Request a frame whenever theme or state props change
+	// biome-ignore lint/correctness/useExhaustiveDependencies: explicit invalidation triggers demand render
+	useEffect(() => {
+		invalidate();
+	}, [isLight, active, isFocused, selectedVideoId, invalidate]);
+
+	// Throttled pointer parallax listener (demand-driven)
+	useEffect(() => {
+		if (reducedMotion) return;
+		let rafId: number | null = null;
+		const handleMouseMove = (e: MouseEvent) => {
+			mouseRef.current.x = (e.clientX / window.innerWidth) * 2 - 1;
+			mouseRef.current.y = -(e.clientY / window.innerHeight) * 2 + 1;
+			if (rafId === null) {
+				rafId = window.requestAnimationFrame(() => {
+					rafId = null;
+					invalidate();
+				});
+			}
+		};
+		window.addEventListener("mousemove", handleMouseMove, { passive: true });
+		return () => {
+			window.removeEventListener("mousemove", handleMouseMove);
+			if (rafId !== null) window.cancelAnimationFrame(rafId);
+		};
+	}, [reducedMotion, invalidate]);
+
+	// GSAP zoom animation when selecting a video
+	useEffect(() => {
+		if (!selectedVideoId || reducedMotion) return;
+		const tween = gsap.fromTo(
+			zoomOffsetRef.current,
+			{ z: -2.0 },
+			{
+				z: 0,
+				duration: 1.2,
+				ease: "power2.out",
+				onUpdate: () => invalidate(),
+			},
+		);
+		return () => {
+			tween.kill();
+		};
+	}, [selectedVideoId, reducedMotion, invalidate]);
+
+	// GSAP light intensity transition on active/focus change
+	useEffect(() => {
+		if (!lightRef.current) return;
+		const baseIntensity = active ? 3.5 : 1.5;
+		const targetIntensity = baseIntensity * (isFocused ? 2.2 : 1.0);
+		if (reducedMotion) {
+			lightRef.current.intensity = targetIntensity;
+			invalidate();
+			return;
+		}
+		const tween = gsap.to(lightRef.current, {
+			intensity: targetIntensity,
+			duration: 0.7,
+			ease: "power2.out",
+			onUpdate: () => invalidate(),
+		});
+		return () => {
+			tween.kill();
+		};
+	}, [isFocused, active, reducedMotion, invalidate]);
+
+	// Gentle demand-driven drift only while an ingestion job is active
+	useEffect(() => {
+		if (!active || reducedMotion) return;
+		const id = window.setInterval(() => invalidate(), 100);
+		return () => window.clearInterval(id);
+	}, [active, reducedMotion, invalidate]);
 
 	useFrame((state) => {
-		const time = state.clock.getElapsedTime();
-
-		// Slow rotational drift of the entire group
-		if (groupRef.current) {
-			groupRef.current.rotation.y = time * 0.01;
+		// Animate whole group together so particles never detach from constellation edges
+		if (groupRef.current && !reducedMotion) {
+			const time = state.clock.getElapsedTime();
+			groupRef.current.rotation.y = time * 0.04;
+			groupRef.current.position.y = Math.sin(time * 0.6) * 0.08;
 		}
 
-		// Wave movement on particles
-		if (pointsRef.current) {
-			const posAttribute = pointsRef.current.geometry.attributes.position;
-			if (posAttribute) {
-				for (let i = 0; i < 250; i++) {
-					const x = posAttribute.getX(i);
-					const y = posAttribute.getY(i);
-					const wave = Math.sin(time * 0.5 + x) * 0.002;
-					posAttribute.setY(i, y + wave);
-				}
-				posAttribute.needsUpdate = true;
-			}
-		}
-
-		// Dynamic mouse parallax camera orbit lerp
-		const targetX = mouseRef.current.x * (isFocused ? 0.8 : 1.5);
-		const targetY = mouseRef.current.y * (isFocused ? 0.6 : 1.2);
+		const targetX = reducedMotion
+			? 0
+			: mouseRef.current.x * (isFocused ? 0.8 : 1.5);
+		const targetY = reducedMotion
+			? 0
+			: mouseRef.current.y * (isFocused ? 0.6 : 1.2);
 		const targetZ = (isFocused ? 3.5 : 5.0) + zoomOffsetRef.current.z;
 
-		state.camera.position.x += (targetX - state.camera.position.x) * 0.05;
-		state.camera.position.y += (targetY - state.camera.position.y) * 0.05;
-		state.camera.position.z += (targetZ - state.camera.position.z) * 0.05;
+		state.camera.position.x += (targetX - state.camera.position.x) * 0.12;
+		state.camera.position.y += (targetY - state.camera.position.y) * 0.12;
+		state.camera.position.z += (targetZ - state.camera.position.z) * 0.12;
 		state.camera.lookAt(0, 0, 0);
 	});
 
@@ -160,12 +208,11 @@ function ParticleField({
 				}
 			/>
 			<group ref={groupRef}>
-				{/* Particle Nodes */}
-				<points ref={pointsRef}>
+				<points>
 					<bufferGeometry>
 						<bufferAttribute
 							attach="attributes-position"
-							args={[positions, 3]}
+							args={[basePositions, 3]}
 						/>
 						<bufferAttribute attach="attributes-color" args={[colors, 3]} />
 					</bufferGeometry>
@@ -174,12 +221,11 @@ function ParticleField({
 						vertexColors
 						transparent
 						opacity={isLight ? 0.9 : 0.8}
-						sizeAttenuation={true}
+						sizeAttenuation
 						depthWrite={false}
 					/>
 				</points>
 
-				{/* Interconnecting Line Segments */}
 				{linePositions.length > 0 && (
 					<lineSegments>
 						<bufferGeometry>
@@ -205,29 +251,41 @@ function ParticleField({
 	);
 }
 
-interface MatrixCanvasProps {
+export interface MatrixCanvasProps {
 	active?: boolean;
 	selectedVideoId?: string;
 	isFocused?: boolean;
 }
 
-export default function MatrixCanvas({
+export function MatrixCanvas({
 	active = false,
 	selectedVideoId,
 	isFocused = false,
 }: MatrixCanvasProps) {
 	const { resolvedTheme } = useTheme();
 	const [mounted, setMounted] = useState(false);
+	const [reducedMotion, setReducedMotion] = useState(false);
 
 	useEffect(() => {
 		setMounted(true);
+		const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+		setReducedMotion(mq.matches);
+		const onChange = (event: MediaQueryListEvent) => {
+			setReducedMotion(event.matches);
+		};
+		mq.addEventListener("change", onChange);
+		return () => mq.removeEventListener("change", onChange);
 	}, []);
 
 	const isLight = mounted && resolvedTheme === "light";
 
 	return (
-		<div className="fixed inset-0 -z-10 bg-zinc-50 dark:bg-zinc-950 transition-colors duration-500">
+		<div
+			aria-hidden="true"
+			className="fixed inset-0 -z-10 bg-zinc-50 dark:bg-zinc-950 transition-colors duration-500"
+		>
 			<Canvas
+				frameloop="demand"
 				camera={{ position: [0, 0, 5], fov: 60 }}
 				gl={{ antialias: true }}
 			>
@@ -237,8 +295,11 @@ export default function MatrixCanvas({
 					isFocused={isFocused}
 					active={active}
 					isLight={isLight}
+					reducedMotion={reducedMotion}
 				/>
 			</Canvas>
 		</div>
 	);
 }
+
+export default MatrixCanvas;

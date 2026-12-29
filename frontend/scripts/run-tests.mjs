@@ -1,9 +1,13 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { run } from "node:test";
-import { spec } from "node:test/reporters";
+import { pathToFileURL } from "node:url";
 
-const srcRoot = path.resolve(import.meta.dirname, "..", "src");
+const frontendRoot = path.resolve(import.meta.dirname, "..");
+const srcRoot = path.join(frontendRoot, "src");
+const registerUrl = pathToFileURL(
+	path.join(frontendRoot, "scripts", "test-register.mjs"),
+).href;
 
 function findTestFiles(dir) {
 	const results = [];
@@ -27,16 +31,17 @@ if (files.length === 0) {
 	process.exit(1);
 }
 
-let hasFailure = false;
-const stream = run({ files, concurrency: false, isolation: "none" });
-stream.on("test:fail", () => {
-	hasFailure = true;
-});
-stream.compose(spec).pipe(process.stdout);
+const result = spawnSync(
+	process.execPath,
+	[
+		"--import",
+		registerUrl,
+		"--test",
+		"--test-isolation=none",
+		"--test-reporter=spec",
+		...files,
+	],
+	{ stdio: "inherit" },
+);
 
-stream.on("end", async () => {
-	await globalThis.__happyDomWindow?.happyDOM?.close?.();
-	if (hasFailure) {
-		process.exitCode = 1;
-	}
-});
+process.exit(result.status ?? 1);
