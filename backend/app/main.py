@@ -1,4 +1,5 @@
 import logging
+import sys
 from contextlib import asynccontextmanager
 
 import sentry_sdk
@@ -18,11 +19,55 @@ from app.core.database import (
 
 logger = logging.getLogger("uvicorn.error")
 
-if settings.SENTRY_DSN:
+_SENSITIVE_HEADERS = {
+    "x-gemini-api-key",
+    "authorization",
+    "cookie",
+    "set-cookie",
+    "upstash-signature",
+}
+_SENSITIVE_KEYS = {"gemini_api_key", "x-gemini-api-key", "api_key"}
+
+
+def _scrub_sentry_event(event: dict, hint: dict) -> dict:
+    """Strip sensitive headers and API keys before transmitting events to Sentry."""
+    request = event.get("request")
+    if isinstance(request, dict):
+        headers = request.get("headers")
+        if isinstance(headers, dict):
+            for key in list(headers.keys()):
+                if key.lower() in _SENSITIVE_HEADERS:
+                    headers[key] = "[Filtered]"
+        data = request.get("data")
+        if isinstance(data, dict):
+            for key in list(data.keys()):
+                if key.lower() in _SENSITIVE_KEYS:
+                    data[key] = "[Filtered]"
+
+    breadcrumbs = event.get("breadcrumbs")
+    if isinstance(breadcrumbs, dict):
+        for crumb in breadcrumbs.get("values", []):
+            crumb_data = crumb.get("data") if isinstance(crumb, dict) else None
+            if isinstance(crumb_data, dict):
+                for key in list(crumb_data.keys()):
+                    if (
+                        key.lower() in _SENSITIVE_KEYS
+                        or key.lower() in _SENSITIVE_HEADERS
+                    ):
+                        crumb_data[key] = "[Filtered]"
+    return event
+
+
+if (
+    settings.SENTRY_DSN
+    and "pytest" not in sys.modules
+    and settings.ENVIRONMENT != "test"
+):
     sentry_sdk.init(
         dsn=settings.SENTRY_DSN,
-        traces_sample_rate=1.0,
-        send_default_pii=True,
+        traces_sample_rate=0.1 if settings.ENVIRONMENT != "local" else 0.0,
+        send_default_pii=False,
+        before_send=_scrub_sentry_event,
     )
 
 

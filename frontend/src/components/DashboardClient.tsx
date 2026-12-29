@@ -95,12 +95,8 @@ export default function DashboardClient({ locale }: { locale: string }) {
 		return () => window.removeEventListener("pointerup", handlePointerUp);
 	}, [isDraggingLayout]);
 
-	// Custom Gemini API Key state
-	const [geminiApiKey, setGeminiApiKey] = useState<string>(
-		typeof window !== "undefined"
-			? sessionStorage.getItem("tuberag_temp_gemini_key") || ""
-			: "",
-	);
+	// Custom Gemini API Key state (decrypted strictly in-memory only)
+	const [geminiApiKey, setGeminiApiKey] = useState<string>("");
 	const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 	const [tempApiKey, setTempApiKey] = useState("");
 	const [passphrase, setPassphrase] = useState("");
@@ -126,13 +122,9 @@ export default function DashboardClient({ locale }: { locale: string }) {
 
 	useEffect(() => {
 		const saved = localStorage.getItem("tuberag_encrypted_gemini_key");
-		const inMemory = sessionStorage.getItem("tuberag_temp_gemini_key");
-		if (saved && !inMemory) {
+		if (saved) {
 			setHasSavedKey(true);
 			setIsUnlockModalOpen(true);
-		} else if (inMemory) {
-			setGeminiApiKey(inMemory);
-			setHasSavedKey(!!saved);
 		}
 	}, []);
 
@@ -145,7 +137,6 @@ export default function DashboardClient({ locale }: { locale: string }) {
 				passphrase.trim(),
 			);
 			localStorage.setItem("tuberag_encrypted_gemini_key", encrypted);
-			sessionStorage.setItem("tuberag_temp_gemini_key", tempApiKey.trim());
 			setGeminiApiKey(tempApiKey.trim());
 			setHasSavedKey(true);
 			setIsSettingsOpen(false);
@@ -173,7 +164,6 @@ export default function DashboardClient({ locale }: { locale: string }) {
 		setUnlockError("");
 		try {
 			const decrypted = await decryptApiKey(saved, unlockPassphrase.trim());
-			sessionStorage.setItem("tuberag_temp_gemini_key", decrypted);
 			setGeminiApiKey(decrypted);
 			setIsUnlockModalOpen(false);
 			setUnlockPassphrase("");
@@ -194,7 +184,6 @@ export default function DashboardClient({ locale }: { locale: string }) {
 
 	const handleClearKey = () => {
 		localStorage.removeItem("tuberag_encrypted_gemini_key");
-		sessionStorage.removeItem("tuberag_temp_gemini_key");
 		setGeminiApiKey("");
 		setHasSavedKey(false);
 		setIsSettingsOpen(false);

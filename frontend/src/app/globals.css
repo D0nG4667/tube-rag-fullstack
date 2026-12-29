@@ -181,3 +181,28 @@ body {
     @apply font-sans;
   }
 }
+
+@media print {
+  body[data-print-mode="tab"] header,
+  body[data-print-mode="tab"] aside,
+  body[data-print-mode="tab"] nav,
+  body[data-print-mode="tab"] .no-print {
+    display: none !important;
+  }
+
+  body[data-print-mode="mindmap"] #studystudio-print-root {
+    display: none !important;
+  }
+
+  body[data-print-mode="mindmap"] #mindmap-export-svg-container {
+    display: flex !important;
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    align-items: center;
+    justify-content: center;
+    background: #09090b;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

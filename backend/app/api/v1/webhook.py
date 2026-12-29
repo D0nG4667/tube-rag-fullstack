@@ -270,15 +270,17 @@ def process_video_task(
 
                     if prev_img is not None:
                         sim = calculate_ssim(img, prev_img)
-                        if sim >= 0.90:
+                        if sim >= 0.95:
                             # Skip duplicate frame
                             continue
+
+                    prev_img = img
 
                     # Run vision model and store
                     slide_analysis = analyze_frame_with_gemini(
                         frame_bytes, api_key=gemini_api_key
                     )
-                    if not slide_analysis or not slide_analysis.is_slide:
+                    if not slide_analysis or not slide_analysis.contains_new_content:
                         continue
 
                     storage_path = f"{video_id}/{offset + timestamp}.webp"
@@ -317,8 +319,6 @@ def process_video_task(
                             },
                         }
                     ).execute()
-
-                    prev_img = img
             except Exception as e:
                 # If frame extraction fails, check if we already have transcript chunks.
                 # If so, we can proceed to completed so the RAG workspace is still active!

@@ -20,3 +20,30 @@ def test_migration_sql_exists():
     assert "create table if not exists public.playlist_videos" in py_content
     assert "create table if not exists public.video_chunks" in py_content
     assert "hybrid_search" in py_content
+
+
+def test_rls_migration_enables_least_privilege_policies():
+    versions_dir = Path(__file__).parent.parent / "alembic_migrations" / "versions"
+    rls_files = [
+        f for f in os.listdir(versions_dir) if f.endswith("_enable_rls_policies.py")
+    ]
+    assert len(rls_files) == 1
+
+    content = (versions_dir / rls_files[0]).read_text(encoding="utf-8")
+    assert 'down_revision: str | Sequence[str] | None = "ad91d2eef70b"' in content
+    for table in ("videos", "playlists", "playlist_videos", "video_chunks"):
+        assert (
+            f"alter table if exists public.{table} enable row level security;"
+            in content
+        )
+    assert "for select" in content
+    # Ensure no client-facing write policies are created
+    lowered = content.lower()
+    assert "for insert" not in lowered
+    assert "for update" not in lowered
+    assert "for delete" not in lowered
+    assert "for all" not in lowered
+    # video_chunks must remain server-only (no create policy on it)
+    assert "create policy" in lowered
+    assert "on public.video_chunks" in lowered  # only drop policy
+    assert 'create policy "video_chunks' not in lowered

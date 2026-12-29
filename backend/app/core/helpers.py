@@ -1,5 +1,6 @@
 import logging
 import sys
+from urllib.parse import urlparse
 
 from fastapi import BackgroundTasks, Request
 from supabase import Client as SupabaseClient
@@ -14,29 +15,36 @@ logging.basicConfig(
 )
 logger = logging.getLogger("tuberag")
 
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
 
 def resolve_backend_url(request: Request, settings: Settings) -> str:
     """
-    Construct base URL dynamically if BACKEND_URL is localhost/loopback or empty.
+    Resolves the trusted backend base URL without trusting spoofable forwarding headers.
+
+    In non-local environments, BACKEND_URL must be explicitly configured to a valid
+    non-loopback HTTP(S) URL to prevent webhook/SSRF redirection and API key exfiltration.
     """
-    backend_url = settings.BACKEND_URL
-    if (
-        not backend_url
-        or "localhost" in backend_url
-        or "127.0.0.1" in backend_url
-        or "::1" in backend_url
-    ):
-        forwarded_proto = request.headers.get("x-forwarded-proto", "http")
-        forwarded_host = (
-            request.headers.get("x-forwarded-host")
-            or request.headers.get("host")
-            or request.base_url.netloc
+    configured = (settings.BACKEND_URL or "").strip()
+    if configured:
+        parsed = urlparse(configured)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            host = (parsed.hostname or "").lower()
+            if settings.ENVIRONMENT == "local" or host not in _LOOPBACK_HOSTS:
+                return configured.rstrip("/")
+
+    if settings.ENVIRONMENT != "local":
+        raise ValueError(
+            "BACKEND_URL must be explicitly configured to a non-loopback URL in non-local environments"
         )
-        if forwarded_host:
-            backend_url = f"{forwarded_proto}://{forwarded_host}"
-        else:
-            backend_url = str(request.base_url)
-    return backend_url.rstrip("/")
+
+    base_host = (request.base_url.hostname or "").lower()
+    if base_host in _LOOPBACK_HOSTS:
+        return str(request.base_url).rstrip("/")
+
+    raise ValueError(
+        "Unable to resolve a trusted local BACKEND_URL; configure BACKEND_URL explicitly"
+    )
 
 
 def dispatch_ingest_task(

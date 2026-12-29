@@ -1,4 +1,5 @@
 import re
+import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 from supabase import Client as SupabaseClient
@@ -75,46 +76,47 @@ def ingest_video(
     return {"video_id": video["id"], "status": video["status"]}
 
 
+_DEFAULT_CATALOG_YOUTUBE_IDS = {"dQw4w9WgXcQ", "-9bo8HlSxwQ"}
+_DEFAULT_CATALOG_UUIDS = {
+    "00000000-0000-0000-0000-000000000001",
+    "00000000-0000-0000-0000-000000000002",
+}
+
+
 @router.delete("/api/v1/videos/{video_id}")
 def delete_video(
-    video_id: str,
+    video_id: uuid.UUID,
     db: SupabaseClient | None = Depends(get_supabase),
 ):
     if db is None:
         raise HTTPException(status_code=500, detail="Database client is not configured")
 
-    # Prevent deletion of default catalog videos by direct ID/YouTube ID match
-    if video_id in [
-        "dQw4w9WgXcQ",
-        "-9bo8HlSxwQ",
-        "00000000-0000-0000-0000-000000000001",
-        "00000000-0000-0000-0000-000000000002",
-    ]:
+    video_id_str = str(video_id)
+
+    # Prevent deletion of default catalog videos by direct UUID match
+    if video_id_str in _DEFAULT_CATALOG_UUIDS:
         raise HTTPException(
             status_code=400, detail="Default catalog videos cannot be deleted."
         )
 
-    # Also query the DB by UUID or youtube_id to fetch the record just in case
-    try:
-        video_res = (
-            db.table("videos")
-            .select("youtube_id")
-            .or_(f"id.eq.{video_id},youtube_id.eq.{video_id}")
-            .execute()
+    # Fetch strictly by validated UUID (no PostgREST .or_() interpolation)
+    video_res = (
+        db.table("videos").select("id, youtube_id").eq("id", video_id_str).execute()
+    )
+    if not video_res.data:
+        raise HTTPException(status_code=404, detail="Video not found")
+
+    if video_res.data[0].get("youtube_id") in _DEFAULT_CATALOG_YOUTUBE_IDS:
+        raise HTTPException(
+            status_code=400, detail="Default catalog videos cannot be deleted."
         )
-        if video_res.data:
-            yt_id = video_res.data[0]["youtube_id"]
-            if yt_id in ["dQw4w9WgXcQ", "-9bo8HlSxwQ"]:
-                raise HTTPException(
-                    status_code=400, detail="Default catalog videos cannot be deleted."
-                )
-    except Exception:
-        # Ignore DB errors (like invalid UUID format) and let it fall through
-        pass
 
     # Delete from Supabase. Cascade delete will wipe all chunks and joins.
-    db.table("videos").delete().eq("id", video_id).execute()
-    return {"status": "success", "message": f"Video {video_id} deleted successfully"}
+    db.table("videos").delete().eq("id", video_id_str).execute()
+    return {
+        "status": "success",
+        "message": f"Video {video_id_str} deleted successfully",
+    }
 
 
 @router.post("/api/v1/ingest/manual")

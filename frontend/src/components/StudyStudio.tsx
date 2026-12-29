@@ -118,9 +118,69 @@ export default function StudyStudio({
 	const [isShareOpen, setIsShareOpen] = useState(false);
 	const [copied, setCopied] = useState(false);
 	const [linkedinCopied, setLinkedinCopied] = useState(false);
+	const [printMode, setPrintMode] = useState<"none" | "tab" | "mindmap">("none");
+	const podcastAudioUrlRef = useRef<string | null>(null);
 
 	// Web Speech synthesis references
 	const speechUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+	// Helper to replace/revoke object URL safely
+	const replacePodcastAudioUrl = (nextUrl: string | null) => {
+		if (podcastAudioUrlRef.current && podcastAudioUrlRef.current !== nextUrl) {
+			URL.revokeObjectURL(podcastAudioUrlRef.current);
+		}
+		podcastAudioUrlRef.current = nextUrl;
+		setPodcastAudioUrl(nextUrl);
+	};
+
+	// Reset all tab states and revoke object URLs when switching videos
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset intentionally whenever videoId changes
+	useEffect(() => {
+		if (audioRef.current) {
+			audioRef.current.pause();
+			audioRef.current.src = "";
+		}
+		if (typeof window !== "undefined" && "speechSynthesis" in window) {
+			window.speechSynthesis.cancel();
+		}
+		if (podcastAudioUrlRef.current) {
+			URL.revokeObjectURL(podcastAudioUrlRef.current);
+			podcastAudioUrlRef.current = null;
+		}
+		setOutline("");
+		setLoadingOutline(false);
+		setPodcastScript([]);
+		setLoadingPodcast(false);
+		setIsPlayingPodcast(false);
+		setCurrentPodcastIndex(-1);
+		setPodcastAudioUrl(null);
+		setLoadingAudio(false);
+		setAudioError(null);
+		setPodcastScriptError(null);
+		setCurrentTime(0);
+		setDuration(0);
+		setNotes("");
+		setLoadingNotes(false);
+		setMindmap(null);
+		setLoadingMindmap(false);
+		setMindmapError(null);
+		setIsFullscreenMindmap(false);
+		setIsShareOpen(false);
+		setPrintMode("none");
+	}, [videoId]);
+
+	// Restore printMode after browser print dialog closes
+	useEffect(() => {
+		const handleAfterPrint = () => {
+			setPrintMode("none");
+			document.body.removeAttribute("data-print-mode");
+		};
+		window.addEventListener("afterprint", handleAfterPrint);
+		return () => {
+			window.removeEventListener("afterprint", handleAfterPrint);
+			document.body.removeAttribute("data-print-mode");
+		};
+	}, []);
 
 	// Fetch outline
 	const generateOutline = async () => {
@@ -259,7 +319,7 @@ export default function StudyStudio({
 			}
 			const blob = await res.blob();
 			const url = URL.createObjectURL(blob);
-			setPodcastAudioUrl(url);
+			replacePodcastAudioUrl(url);
 
 			if (audioRef.current) {
 				audioRef.current.src = url;
@@ -302,11 +362,15 @@ export default function StudyStudio({
 		}
 	};
 
-	// Clean up podcast audio player on unmount
+	// Clean up podcast audio player and object URL on unmount
 	useEffect(() => {
 		return () => {
 			if (audioRef.current) {
 				audioRef.current.pause();
+			}
+			if (podcastAudioUrlRef.current) {
+				URL.revokeObjectURL(podcastAudioUrlRef.current);
+				podcastAudioUrlRef.current = null;
 			}
 		};
 	}, []);
@@ -411,6 +475,7 @@ export default function StudyStudio({
 		document.body.appendChild(a);
 		a.click();
 		document.body.removeChild(a);
+		setTimeout(() => URL.revokeObjectURL(url), 0);
 		onShowToast?.(
 			isRtl
 				? "📥 تم تحميل المخطط التفصيلي!"
@@ -468,6 +533,7 @@ export default function StudyStudio({
 		document.body.appendChild(a);
 		a.click();
 		document.body.removeChild(a);
+		setTimeout(() => URL.revokeObjectURL(url), 0);
 		onShowToast?.(
 			isRtl
 				? "📥 تم تحميل الملاحظات النصية!"
@@ -563,171 +629,34 @@ export default function StudyStudio({
 		);
 	};
 
-	// Print active tab content directly into a clean template
+	// Print active tab content safely via React-rendered @media print (no document.write XSS)
 	const printActiveTab = () => {
 		onShowToast?.(
-			isRtl ? "🖨️ فتح نافذة الطباعة..." : "🖨️ Opening print dialog...",
+			isRtl ? "فتح نافذة الطباعة..." : "Opening print dialog...",
 			"info",
 		);
-		const isMobile =
-			typeof navigator !== "undefined" &&
-			/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
-				navigator.userAgent,
-			);
-		const printWindow = window.open("", "_blank");
-		if (!printWindow) return;
-
-		let tabTitle = "";
-		let contentHtml = "";
-
-		if (activeTab === "outline") {
-			tabTitle = locale === "ar" ? "المخطط التفصيلي" : "Study Outline";
-			contentHtml = `
-				<h1 style="color: #0891b2; font-size: 24px; margin-bottom: 5px;">${videoTitle}</h1>
-				<h2 style="color: #374151; font-size: 16px; margin-top: 0;">${tabTitle}</h2>
-				<hr style="border: 0; border-top: 1px solid #e5e7eb; margin: 15px 0;" />
-				<div style="white-space: pre-wrap; font-size: 14px; line-height: 1.6; color: #374151;">${outline || "No outline available."}</div>
-			`;
-		} else if (activeTab === "podcast") {
-			tabTitle = locale === "ar" ? "سيناريو البودكاست" : "Podcast Script";
-			const turns = podcastScript
-				.map(
-					(turn) => `
-				<div style="margin-bottom: 15px; font-size: 13px;">
-					<strong style="color: #6d28d9; text-transform: uppercase;">🎙️ ${turn.host}:</strong>
-					<p style="margin: 4px 0 0 0; line-height: 1.5; color: #374151;">${turn.text}</p>
-				</div>
-			`,
-				)
-				.join("");
-			contentHtml = `
-				<h1 style="color: #0891b2; font-size: 24px; margin-bottom: 5px;">${videoTitle}</h1>
-				<h2 style="color: #374151; font-size: 16px; margin-top: 0;">${tabTitle}</h2>
-				<hr style="border: 0; border-top: 1px solid #e5e7eb; margin: 15px 0;" />
-				${turns || "<p>No podcast script available.</p>"}
-			`;
-		} else if (activeTab === "mindmap") {
-			tabTitle = locale === "ar" ? "خريطة المفاهيم" : "Concept Map";
-			const svgEl = document.getElementById("mindmap-export-svg");
-			const svgHtml = svgEl ? svgEl.outerHTML : "";
-			contentHtml = `
-				<h1 style="color: #0891b2; font-size: 24px; margin-bottom: 5px;">${videoTitle}</h1>
-				<h2 style="color: #374151; font-size: 16px; margin-top: 0;">${tabTitle}: ${mindmap?.subject || ""}</h2>
-				<hr style="border: 0; border-top: 1px solid #e5e7eb; margin: 15px 0;" />
-				<div style="width: 100%; display: flex; justify-content: center; background: #09090b; padding: 20px; border-radius: 12px; box-shadow: inset 0 2px 4px rgba(0,0,0,0.1); overflow: hidden; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
-					${svgHtml}
-				</div>
-			`;
-		} else if (activeTab === "notes") {
-			tabTitle =
-				locale === "ar" ? "الملاحظات الدراسية" : "Calligraphy Study Notes";
-			contentHtml = `
-				<h1 style="color: #6d28d9; font-size: 24px; margin-bottom: 5px;">${videoTitle}</h1>
-				<h2 style="color: #374151; font-size: 16px; margin-top: 0;">${tabTitle}</h2>
-				<hr style="border: 0; border-top: 1px solid #e5e7eb; margin: 15px 0;" />
-				<div style="font-family: serif; font-size: 18px; line-height: 1.8; color: #1e3a8a; white-space: pre-wrap;">${notes || "No notes available."}</div>
-			`;
-		}
-
-		printWindow.document.write(`
-			<html>
-				<head>
-					<title>${tabTitle} - TubeRAG</title>
-					<style>
-						body {
-							font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-							padding: 40px;
-							color: #111827;
-							background: white;
-							max-width: 800px;
-							margin: 0 auto;
-						}
-						@media print {
-							body { padding: 20px; }
-							h1, h2, h3 { page-break-after: avoid; }
-						}
-						svg {
-							width: 100% !important;
-							height: auto !important;
-							max-height: 100%;
-						}
-					</style>
-				</head>
-				<body>
-					${contentHtml}
-					<script>
-						setTimeout(function() {
-							window.print();
-							${isMobile ? "" : "setTimeout(function() { window.close(); }, 500);"}
-						}, 250);
-					</script>
-				</body>
-			</html>
-		`);
-		printWindow.document.close();
+		document.body.dataset.printMode = "tab";
+		setPrintMode("tab");
+		setTimeout(() => {
+			window.print();
+		}, 100);
 	};
 
-	// Print only the Mindmap Graph SVG in high-fidelity from Fullscreen Modal
+	// Print only the Mindmap Graph SVG safely via React-rendered @media print
 	const printMindmapGraph = () => {
-		onShowToast?.(
-			isRtl
-				? "🖨️ فتح نافذة طباعة خريطة المفاهيم..."
-				: "🖨️ Opening Mindmap print dialog...",
-			"info",
-		);
-		const isMobile =
-			typeof navigator !== "undefined" &&
-			/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
-				navigator.userAgent,
-			);
 		const svgEl = document.getElementById("mindmap-export-svg");
 		if (!svgEl) return;
-		const printWindow = window.open("", "_blank");
-		if (!printWindow) return;
-
-		const svgHtml = svgEl.outerHTML;
-		const tabTitle = locale === "ar" ? "خريطة المفاهيم" : "Concept Map";
-
-		printWindow.document.write(`
-			<html>
-				<head>
-					<title>${tabTitle} - ${videoTitle}</title>
-					<style>
-						@page {
-							size: landscape;
-							margin: 0;
-						}
-						body {
-							margin: 0;
-							padding: 0;
-							display: flex;
-							align-items: center;
-							justify-content: center;
-							min-height: 100vh;
-							background: #09090b;
-							-webkit-print-color-adjust: exact;
-							print-color-adjust: exact;
-						}
-						svg {
-							width: 95vw !important;
-							height: 95vh !important;
-							max-width: 100%;
-							max-height: 100%;
-						}
-					</style>
-				</head>
-				<body>
-					${svgHtml}
-					<script>
-						setTimeout(function() {
-							window.print();
-							${isMobile ? "" : "setTimeout(function() { window.close(); }, 500);"}
-						}, 250);
-					</script>
-				</body>
-			</html>
-		`);
-		printWindow.document.close();
+		onShowToast?.(
+			isRtl
+				? "فتح نافذة طباعة خريطة المفاهيم..."
+				: "Opening Mindmap print dialog...",
+			"info",
+		);
+		document.body.dataset.printMode = "mindmap";
+		setPrintMode("mindmap");
+		setTimeout(() => {
+			window.print();
+		}, 100);
 	};
 
 	return (
@@ -1683,8 +1612,11 @@ export default function StudyStudio({
 				</div>
 			)}
 
-			{/* Hidden Printable PDF Report */}
-			<div className="hidden print:block text-zinc-950 bg-white p-8 max-w-4xl mx-auto font-sans leading-relaxed">
+			{/* Hidden Printable PDF Report (React-rendered, XSS-safe) */}
+			<div
+				id="studystudio-print-root"
+				className={`hidden print:block text-zinc-950 bg-white p-8 max-w-4xl mx-auto font-sans leading-relaxed ${printMode === "mindmap" ? "print:hidden" : ""}`}
+			>
 				<div className="border-b-2 border-zinc-900 pb-6 mb-8 text-center">
 					<h1 className="text-3xl font-black uppercase tracking-wider mb-2">
 						TubeRAG Study Report
@@ -1970,9 +1902,9 @@ export default function StudyStudio({
 				)}
 			</div>
 
-			{/* Hidden SVG for reliable exports of the mindmap */}
+			{/* Hidden SVG for reliable exports and landscape printing of the mindmap */}
 			{mindmap && (
-				<div className="hidden">
+				<div id="mindmap-export-svg-container" className="hidden">
 					{(() => {
 						const {
 							nodes,
