@@ -1,9 +1,9 @@
 import logging
 import sys
+from typing import Literal
 from urllib.parse import urlparse
 
-from fastapi import BackgroundTasks, Request
-from supabase import Client as SupabaseClient
+from fastapi import HTTPException, Request
 
 from app.core.config import Settings
 
@@ -17,10 +17,11 @@ logger = logging.getLogger("tuberag")
 
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
+IngestStep = Literal["transcribe", "extract_frames"]
+
 
 def resolve_backend_url(request: Request, settings: Settings) -> str:
-    """
-    Resolves the trusted backend base URL without trusting spoofable forwarding headers.
+    """Resolve the trusted backend base URL without trusting spoofable forwarding headers.
 
     In non-local environments, BACKEND_URL must be explicitly configured to a valid
     non-loopback HTTP(S) URL to prevent webhook/SSRF redirection and API key exfiltration.
@@ -49,42 +50,53 @@ def resolve_backend_url(request: Request, settings: Settings) -> str:
 
 def dispatch_ingest_task(
     video_id: str,
-    step: str,
+    step: IngestStep,
     offset: float,
-    db: SupabaseClient,
     settings: Settings,
-    background_tasks: BackgroundTasks | None,
     backend_url: str,
-    gemini_api_key: str | None,
-) -> None:
-    """
-    Routes the ingestion task to QStash in production or Local BackgroundTasks in development.
-    """
-    if settings.ENVIRONMENT == "local" and "pytest" not in sys.modules:
-        if background_tasks:
-            from app.api.v1.webhook import process_video_task
+    gemini_api_key: str | None = None,
+    workspace_id: str | None = None,
+) -> bool:
+    """Publish an ingestion task exclusively via Upstash QStash (serverless compliant).
 
-            background_tasks.add_task(
-                process_video_task,
-                video_id=video_id,
-                step=step,
-                offset=offset,
-                db=db,
-                settings=settings,
-                background_tasks=background_tasks,
-                backend_url=backend_url,
-                gemini_api_key=gemini_api_key,
-            )
-    elif settings.QSTASH_TOKEN:
+    Returns True when a QStash message was published, False when QSTASH_TOKEN is unset
+    in local/test execution. Raises HTTP 503 when QSTASH_TOKEN is missing outside local/pytest.
+    """
+    if settings.QSTASH_TOKEN:
         from qstash import QStash
 
-        q_client = QStash(token=settings.QSTASH_TOKEN)
+        client_kwargs: dict[str, str] = {"token": settings.QSTASH_TOKEN}
+        if settings.QSTASH_URL:
+            client_kwargs["base_url"] = settings.QSTASH_URL
+
+        q_client = QStash(**client_kwargs)
+        payload: dict[str, object] = {
+            "video_id": video_id,
+            "step": step,
+            "offset": offset,
+        }
+        if workspace_id is not None:
+            payload["workspace_id"] = workspace_id
+        # Forward key only when explicitly provided by caller (avoid leaking server secret unnecessarily)
+        if gemini_api_key:
+            payload["gemini_api_key"] = gemini_api_key
+
         q_client.message.publish_json(
-            url=f"{backend_url}/api/v1/internal/process-video",
-            body={
-                "video_id": video_id,
-                "step": step,
-                "offset": offset,
-                "gemini_api_key": gemini_api_key,
-            },
+            url=f"{backend_url.rstrip('/')}/api/v1/internal/process-video",
+            body=payload,
         )
+        return True
+
+    if "pytest" in sys.modules or settings.ENVIRONMENT == "local":
+        logger.warning(
+            "QSTASH_TOKEN is not configured; task for video_id=%s step=%s offset=%s was not enqueued.",
+            video_id,
+            step,
+            offset,
+        )
+        return False
+
+    raise HTTPException(
+        status_code=503,
+        detail="QSTASH_TOKEN is required to enqueue ingestion tasks",
+    )

@@ -113,6 +113,75 @@ def format_chunks_for_prompt(chunks: list[dict]) -> str:
 
 
 # ==============================================================================
+# MULTI-VIDEO WORKSPACE RESEARCH PLANNER & SYNTHESIS PROMPTS
+# ==============================================================================
+
+RESEARCH_PLAN_SYSTEM_INSTRUCTION = (
+    "You are an elite Research Planner for a multi-video technical knowledge base. "
+    "Decompose the user's question into 2 to 4 distinct, complementary search queries "
+    "covering agreements, trade-offs, contradictions, and concrete examples."
+)
+
+RESEARCH_PLAN_USER_TEMPLATE = """
+Decompose the following multi-video research question into 2 to 4 concise semantic search queries:
+"{query}"
+
+Return strictly a JSON object matching the schema: {{"queries": ["...", "..."]}}.
+"""
+
+WORKSPACE_RAG_SYSTEM_INSTRUCTION = (
+    "You are TubeRAG, an elite multi-document research synthesizer. "
+    "Compare, contrast, and synthesize evidence strictly across the provided Context Chunks "
+    "from multiple videos. Highlight agreements, conflicting claims, and engineering trade-offs. "
+    "CRITICAL: Detect the user's query language. If Arabic, respond in Arabic. If English, respond in English."
+)
+
+WORKSPACE_RAG_USER_TEMPLATE = """
+You are synthesizing an organized research report across multiple videos.
+
+<research_queries>
+{research_queries}
+</research_queries>
+
+<context_chunks>
+{formatted_context}
+</context_chunks>
+
+<user_query>
+{query}
+</user_query>
+
+<formatting_rules>
+1. Rely ONLY on facts stated in the Context Chunks. Explicitly note where videos disagree or lack evidence.
+2. Organize your answer cleanly using Markdown headings (`###`), bullet lists, and comparison tables where helpful.
+3. Every factual claim MUST include an inline cross-video citation in the exact format:
+   `[VideoTitle @ MM:SS](cite:video:<video_id>:<seconds>)`
+   where `<video_id>` is the chunk's `video_id` attribute and `<seconds>` is the integer `start_time`.
+   (Use `HH:MM:SS` when `start_time >= 3600`.)
+</formatting_rules>
+"""
+
+
+def format_workspace_chunks_for_prompt(chunks: list[dict]) -> str:
+    """Format multi-video retrieved chunks including video identity attributes."""
+    formatted = []
+    for idx, chunk in enumerate(chunks):
+        c_type = chunk.get("chunk_type", "transcript")
+        video_id = chunk.get("video_id", "")
+        video_title = chunk.get("video_title") or video_id
+        start = chunk.get("start_time", 0.0)
+        end = chunk.get("end_time", 0.0)
+        content = chunk.get("content", "").strip()
+        formatted.append(
+            f'<chunk index="{idx}" video_id="{video_id}" video_title="{video_title}" '
+            f'type="{c_type}" start_time="{start}" end_time="{end}">\n'
+            f"  <content>{content}</content>\n"
+            f"</chunk>"
+        )
+    return "\n\n".join(formatted)
+
+
+# ==============================================================================
 # STUDYSTUDIO NOTEBOOK PROMPTS
 # ==============================================================================
 

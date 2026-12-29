@@ -1,24 +1,61 @@
-from app.schemas.chat import ChatRequest
-from app.schemas.ingest import IngestRequest, ManualIngestRequest
+from app.schemas.chat import (
+    ChatRequest,
+    ChatResponse,
+    ResearchPlan,
+    SourceChunkResponse,
+)
+from app.schemas.ingest import (
+    DeleteVideoResponse,
+    IngestRequest,
+    IngestResponse,
+    ManualIngestRequest,
+    ManualIngestResponse,
+    ProcessVideoWebhookRequest,
+    WebhookStatusResponse,
+)
 from app.schemas.notebook import (
     DialogueTurn,
     MindmapBranch,
     MindmapLeaf,
     MindmapSchema,
     NotebookRequest,
+    NotesResponse,
+    OutlineResponse,
     PodcastAudioRequest,
     PodcastScript,
+)
+from app.schemas.workspace import (
+    WorkspaceAddVideoRequest,
+    WorkspaceCreateRequest,
+    WorkspaceListResponse,
+    WorkspaceResponse,
+    WorkspaceStatusResponse,
 )
 
 __all__ = [
     "ChatRequest",
+    "ChatResponse",
+    "DeleteVideoResponse",
     "DialogueTurn",
     "IngestRequest",
+    "IngestResponse",
     "ManualIngestRequest",
+    "ManualIngestResponse",
     "MindmapBranch",
     "MindmapLeaf",
     "MindmapSchema",
     "NotebookRequest",
+    "NotesResponse",
+    "OutlineResponse",
     "PodcastAudioRequest",
     "PodcastScript",
+    "ProcessVideoWebhookRequest",
+    "ResearchPlan",
+    "SourceChunkResponse",
+    "WebhookStatusResponse",
+    "WorkspaceAddVideoRequest",
+    "WorkspaceCreateRequest",
+    "WorkspaceListResponse",
+    "WorkspaceResponse",
+    "WorkspaceStatusResponse",
 ]

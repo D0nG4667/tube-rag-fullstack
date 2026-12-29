@@ -1,3 +1,4 @@
+import hashlib
 import random
 import re
 import subprocess
@@ -23,9 +24,10 @@ def get_embedding(text: str, api_key: str | None = None) -> list[float]:
         or not effective_key
         or effective_key == "your-gemini-api-key"
     ):
-        # Generate stable dummy embedding for testing
-        random.seed(hash(text))
-        return [random.uniform(-1.0, 1.0) for _ in range(768)]
+        # Generate deterministic isolated dummy embedding without mutating global RNG
+        digest = hashlib.sha256(text.encode("utf-8")).digest()
+        rng = random.Random(int.from_bytes(digest[:8], "big"))
+        return [rng.uniform(-1.0, 1.0) for _ in range(768)]
 
     client = genai.Client(api_key=effective_key)
     emb_res = client.models.embed_content(
@@ -36,23 +38,40 @@ def get_embedding(text: str, api_key: str | None = None) -> list[float]:
     return emb_res.embeddings[0].values
 
 
+def _get_item_field(item: Any, field: str, default: Any = None) -> Any:
+    if isinstance(item, dict):
+        return item.get(field, default)
+    return getattr(item, field, default)
+
+
+def _build_chunk(items: list[Any]) -> dict[str, Any]:
+    first_item = items[0]
+    last_item = items[-1]
+    start_time = _get_item_field(first_item, "start", 0.0)
+    end_time = _get_item_field(last_item, "start", 0.0) + _get_item_field(
+        last_item, "duration", 0.0
+    )
+    chunk_text = " ".join(_get_item_field(x, "text", "") for x in items)
+    return {
+        "content": chunk_text,
+        "start_time": start_time,
+        "end_time": end_time,
+    }
+
+
 def time_aware_chunker(
     transcript_items: list, max_chars: int = 800, max_gap: float = 3.0
 ) -> list[dict]:
     """
     Chunks transcript items based on max character length and maximum silence gap between items.
     """
-    chunks = []
-    current_chunk = []
+    chunks: list[dict] = []
+    current_chunk: list[Any] = []
     current_length = 0
 
     for item in transcript_items:
-        if isinstance(item, dict):
-            text = item.get("text", "")
-            start = item.get("start", 0.0)
-        else:
-            text = getattr(item, "text", "")
-            start = getattr(item, "start", 0.0)
+        text = _get_item_field(item, "text", "")
+        start = _get_item_field(item, "start", 0.0)
 
         if not current_chunk:
             current_chunk.append(item)
@@ -60,47 +79,13 @@ def time_aware_chunker(
             continue
 
         prev_item = current_chunk[-1]
-        if isinstance(prev_item, dict):
-            prev_start = prev_item.get("start", 0.0)
-            prev_duration = prev_item.get("duration", 0.0)
-        else:
-            prev_start = getattr(prev_item, "start", 0.0)
-            prev_duration = getattr(prev_item, "duration", 0.0)
-
-        prev_end = prev_start + prev_duration
+        prev_end = _get_item_field(prev_item, "start", 0.0) + _get_item_field(
+            prev_item, "duration", 0.0
+        )
         gap = start - prev_end
 
         if current_length + len(text) > max_chars or gap > max_gap:
-            # Emit chunk
-            chunk_text = " ".join(
-                [
-                    x.get("text", "") if isinstance(x, dict) else getattr(x, "text", "")
-                    for x in current_chunk
-                ]
-            )
-
-            first_item = current_chunk[0]
-            last_item = current_chunk[-1]
-
-            if isinstance(first_item, dict):
-                start_time = first_item.get("start", 0.0)
-            else:
-                start_time = getattr(first_item, "start", 0.0)
-
-            if isinstance(last_item, dict):
-                end_time = last_item.get("start", 0.0) + last_item.get("duration", 0.0)
-            else:
-                end_time = getattr(last_item, "start", 0.0) + getattr(
-                    last_item, "duration", 0.0
-                )
-
-            chunks.append(
-                {
-                    "content": chunk_text,
-                    "start_time": start_time,
-                    "end_time": end_time,
-                }
-            )
+            chunks.append(_build_chunk(current_chunk))
             current_chunk = [item]
             current_length = len(text)
         else:
@@ -108,35 +93,7 @@ def time_aware_chunker(
             current_length += len(text)
 
     if current_chunk:
-        chunk_text = " ".join(
-            [
-                x.get("text", "") if isinstance(x, dict) else getattr(x, "text", "")
-                for x in current_chunk
-            ]
-        )
-
-        first_item = current_chunk[0]
-        last_item = current_chunk[-1]
-
-        if isinstance(first_item, dict):
-            start_time = first_item.get("start", 0.0)
-        else:
-            start_time = getattr(first_item, "start", 0.0)
-
-        if isinstance(last_item, dict):
-            end_time = last_item.get("start", 0.0) + last_item.get("duration", 0.0)
-        else:
-            end_time = getattr(last_item, "start", 0.0) + getattr(
-                last_item, "duration", 0.0
-            )
-
-        chunks.append(
-            {
-                "content": chunk_text,
-                "start_time": start_time,
-                "end_time": end_time,
-            }
-        )
+        chunks.append(_build_chunk(current_chunk))
     return chunks
 
 

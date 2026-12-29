@@ -1,15 +1,23 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class NotebookRequest(BaseModel):
     video_id: str
 
 
+class OutlineResponse(BaseModel):
+    outline: str
+
+
+class NotesResponse(BaseModel):
+    notes: str
+
+
 # Pydantic schemas for structured Gemini outputs
 
 
 class DialogueTurn(BaseModel):
-    host: str  # "Host A" or "Host B"
+    host: str  # "Rachel" or "Liam"
     text: str
 
 
@@ -33,4 +41,4 @@ class MindmapSchema(BaseModel):
 
 
 class PodcastAudioRequest(BaseModel):
-    script: list[DialogueTurn]
+    script: list[DialogueTurn] = Field(..., min_length=1, max_length=12)

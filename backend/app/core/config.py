@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = ""
     SUPABASE_KEY: str = ""
     DATABASE_URL: str = ""
+    QSTASH_URL: str = ""
     QSTASH_TOKEN: str = ""
     QSTASH_CURRENT_SIGNING_KEY: str = ""
     QSTASH_NEXT_SIGNING_KEY: str = ""
@@ -64,7 +65,7 @@ class Settings(BaseSettings):
         # Check QStash
         if not self.QSTASH_TOKEN:
             logger.warning(
-                "QSTASH_TOKEN is not configured. Ingestion will run in local BackgroundTasks mode."
+                "QSTASH_TOKEN is not configured. Queue-backed ingestion requires QSTASH_TOKEN."
             )
 
         return self

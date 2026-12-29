@@ -1,10 +1,12 @@
+import functools
 import os
 import sys
 import tempfile
 
+import anyio
 import cv2
 import numpy as np
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from qstash import Receiver
 from qstash.errors import SignatureError
 from supabase import Client as SupabaseClient
@@ -12,8 +14,15 @@ from youtube_transcript_api import YouTubeTranscriptApi
 from youtube_transcript_api.proxies import GenericProxyConfig
 
 from app.core.config import Settings, get_settings
+from app.core.constants import CHUNK_INSERT_BATCH_SIZE
 from app.core.database import get_supabase
-from app.core.helpers import dispatch_ingest_task, logger, resolve_backend_url
+from app.core.helpers import (
+    IngestStep,
+    dispatch_ingest_task,
+    logger,
+    resolve_backend_url,
+)
+from app.schemas import ProcessVideoWebhookRequest, WebhookStatusResponse
 from app.services.frame_extractor import (
     analyze_frame_with_gemini,
     calculate_ssim,
@@ -30,13 +39,14 @@ from app.services.transcription import (
 
 router = APIRouter()
 
+SEGMENT_WINDOW_SECONDS = 600.0
+
 
 async def verify_qstash_signature(
     request: Request,
     settings: Settings = Depends(get_settings),
-):
+) -> None:
     if settings.ENVIRONMENT == "local" and not settings.QSTASH_CURRENT_SIGNING_KEY:
-        # Bypass signature verification in local development if key is empty
         return
 
     signature = request.headers.get("Upstash-Signature") or request.headers.get(
@@ -52,89 +62,103 @@ async def verify_qstash_signature(
             next_signing_key=settings.QSTASH_NEXT_SIGNING_KEY,
         )
         receiver.verify(signature=signature, body=body.decode("utf-8"))
-    except SignatureError as e:
-        raise HTTPException(status_code=401, detail=f"Invalid signature: {e}") from e
+    except SignatureError as exc:
+        raise HTTPException(
+            status_code=401, detail=f"Invalid signature: {exc}"
+        ) from exc
+
+
+def _build_chunk_metadata(
+    *,
+    video_id: str,
+    workspace_id: str | None,
+    channel_name: str | None,
+    start_time: float,
+    end_time: float,
+    extra: dict | None = None,
+) -> dict:
+    metadata: dict[str, object] = {
+        "video_id": video_id,
+        "workspace_id": workspace_id,
+        "channel_name": channel_name,
+        "start_time": start_time,
+        "end_time": end_time,
+    }
+    if extra:
+        metadata.update(extra)
+    return metadata
+
+
+def _insert_chunks_in_batches(db: SupabaseClient, rows: list[dict]) -> None:
+    for start_idx in range(0, len(rows), CHUNK_INSERT_BATCH_SIZE):
+        batch = rows[start_idx : start_idx + CHUNK_INSERT_BATCH_SIZE]
+        db.table("video_chunks").insert(batch).execute()
 
 
 def process_video_task(
     video_id: str,
-    step: str,
+    step: IngestStep,
     offset: float,
     db: SupabaseClient,
     settings: Settings,
-    background_tasks: BackgroundTasks | None = None,
     backend_url: str | None = None,
     gemini_api_key: str | None = None,
-) -> dict:
-    """
-    Executes the video ingestion and processing task step-by-step.
-    Supports recursive scheduling via either QStash or local BackgroundTasks.
-    """
+    workspace_id: str | None = None,
+) -> dict[str, str]:
+    """Execute one step of the QStash-driven video ingestion state machine."""
     base_url = (backend_url or settings.BACKEND_URL or "").rstrip("/")
 
-    # Fetch video record
     res = db.table("videos").select("*").eq("id", video_id).execute()
     if not res.data:
         raise ValueError("Video not found")
     video = res.data[0]
+    channel_name = video.get("channel_name")
+    raw_duration = video.get("duration")
+    known_duration = (
+        float(raw_duration) if raw_duration and float(raw_duration) > 0 else None
+    )
     yt_url = f"https://www.youtube.com/watch?v={video['youtube_id']}"
 
     if step == "transcribe":
 
-        def save_transcript_and_advance(raw_items_list):
+        def save_transcript_and_advance(raw_items_list: list) -> None:
             chunks = time_aware_chunker(raw_items_list)
-            # Embed & store chunk-by-chunk
-            for ch in chunks:
-                embedding = get_embedding(ch["content"], api_key=gemini_api_key)
-                db.table("video_chunks").insert(
-                    {
-                        "video_id": video_id,
-                        "content": ch["content"],
-                        "embedding": embedding,
-                        "start_time": ch["start_time"],
-                        "end_time": ch["end_time"],
-                        "chunk_type": "transcript",
-                        "metadata": {},
-                    }
-                ).execute()
+            rows = [
+                {
+                    "video_id": video_id,
+                    "content": ch["content"],
+                    "embedding": get_embedding(ch["content"], api_key=gemini_api_key),
+                    "start_time": ch["start_time"],
+                    "end_time": ch["end_time"],
+                    "chunk_type": "transcript",
+                    "metadata": _build_chunk_metadata(
+                        video_id=video_id,
+                        workspace_id=workspace_id,
+                        channel_name=channel_name,
+                        start_time=ch["start_time"],
+                        end_time=ch["end_time"],
+                    ),
+                }
+                for ch in chunks
+            ]
+            if rows:
+                _insert_chunks_in_batches(db, rows)
 
-            # Progress status to frame extraction and publish first segment
             db.table("videos").update(
                 {"status": "processing_frames", "current_offset": 0.0}
             ).eq("id", video_id).execute()
 
-            # Schedule frame extraction
-            if (
-                settings.ENVIRONMENT == "local"
-                and "pytest" not in sys.modules
-                and background_tasks
-            ):
-                background_tasks.add_task(
-                    process_video_task,
-                    video_id,
-                    "extract_frames",
-                    0.0,
-                    db,
-                    settings,
-                    background_tasks,
-                    backend_url,
-                    gemini_api_key,
-                )
-            elif settings.QSTASH_TOKEN:
-                from qstash import QStash
+            dispatch_ingest_task(
+                video_id=video_id,
+                step="extract_frames",
+                offset=0.0,
+                settings=settings,
+                backend_url=base_url,
+                gemini_api_key=gemini_api_key,
+                workspace_id=workspace_id,
+            )
 
-                q_client = QStash(token=settings.QSTASH_TOKEN)
-                q_client.message.publish_json(
-                    url=f"{base_url}/api/v1/internal/process-video",
-                    body={
-                        "video_id": video_id,
-                        "step": "extract_frames",
-                        "offset": 0.0,
-                        "gemini_api_key": gemini_api_key,
-                    },
-                )
-
-        # Tier 1: Try native transcript first
+        # Tier 1: Native YouTube transcript
         try:
             if settings.YOUTUBE_PROXY:
                 proxy_config = GenericProxyConfig(
@@ -148,10 +172,10 @@ def process_video_task(
             raw_items = list(api.fetch(video["youtube_id"]))
             save_transcript_and_advance(raw_items)
             return {"status": "ok"}
-        except Exception as e:
-            logger.info(f"Native transcript failed: {e}. Attempting Supadata...")
+        except Exception as exc:
+            logger.info("Native transcript failed: %s. Attempting Supadata...", exc)
 
-        # Tier 2: Try Supadata transcript
+        # Tier 2: Supadata transcript
         if settings.SUPADATA_API_KEY:
             try:
                 raw_items = fetch_transcript_from_supadata(
@@ -159,71 +183,80 @@ def process_video_task(
                 )
                 save_transcript_and_advance(raw_items)
                 return {"status": "ok"}
-            except Exception as e_supa:
+            except Exception as exc_supa:
                 logger.info(
-                    f"Supadata transcript failed: {e_supa}. Falling back to Gemini transcription..."
+                    "Supadata transcript failed: %s. Falling back to Gemini transcription...",
+                    exc_supa,
                 )
         else:
             logger.info(
                 "Supadata API key not configured. Falling back to Gemini transcription..."
             )
 
-        # Tier 3: Fallback to audio segment extraction + Gemini transcription
+        # Tier 3: Audio segment download + Gemini transcription
         try:
-            # Generate platform-safe temp path
             tmp_audio = os.path.join(
                 tempfile.gettempdir(), f"audio_{video_id}_{offset}.m4a"
             )
+            transcript_text = ""
             try:
                 download_audio_segment(
                     yt_url,
                     offset,
-                    offset + 600.0,
+                    offset + SEGMENT_WINDOW_SECONDS,
                     tmp_audio,
                     youtube_proxy=settings.YOUTUBE_PROXY,
                 )
-                transcript_text = transcribe_audio_with_gemini(
-                    tmp_audio, api_key=gemini_api_key
-                )
+                transcript_text = (
+                    transcribe_audio_with_gemini(tmp_audio, api_key=gemini_api_key)
+                    or ""
+                ).strip()
 
-                # Embed and insert single chunk
-                embedding = get_embedding(transcript_text, api_key=gemini_api_key)
-                db.table("video_chunks").insert(
-                    {
-                        "video_id": video_id,
-                        "content": transcript_text,
-                        "embedding": embedding,
-                        "start_time": offset,
-                        "end_time": offset + 600.0,
-                        "chunk_type": "transcript",
-                        "metadata": {},
-                    }
-                ).execute()
-
+                if transcript_text:
+                    end_time = offset + SEGMENT_WINDOW_SECONDS
+                    embedding = get_embedding(transcript_text, api_key=gemini_api_key)
+                    db.table("video_chunks").insert(
+                        {
+                            "video_id": video_id,
+                            "content": transcript_text,
+                            "embedding": embedding,
+                            "start_time": offset,
+                            "end_time": end_time,
+                            "chunk_type": "transcript",
+                            "metadata": _build_chunk_metadata(
+                                video_id=video_id,
+                                workspace_id=workspace_id,
+                                channel_name=channel_name,
+                                start_time=offset,
+                                end_time=end_time,
+                            ),
+                        }
+                    ).execute()
             finally:
                 if os.path.exists(tmp_audio):
                     try:
                         os.remove(tmp_audio)
-                    except Exception:
+                    except OSError:
                         pass
 
-            # Schedule next transcription segment or advance stage
-            duration = video.get("duration") or 3600.0
-            if offset + 600.0 < duration:
-                # Keep status as transcribing but record progress
+            has_more_audio = bool(
+                known_duration is not None
+                and offset + SEGMENT_WINDOW_SECONDS < known_duration
+            )
+            if has_more_audio and transcript_text:
+                next_offset = offset + SEGMENT_WINDOW_SECONDS
                 db.table("videos").update(
-                    {"status": "transcribing", "current_offset": offset + 600.0}
+                    {"status": "transcribing", "current_offset": next_offset}
                 ).eq("id", video_id).execute()
 
                 dispatch_ingest_task(
                     video_id=video_id,
                     step="transcribe",
-                    offset=offset + 600.0,
-                    db=db,
+                    offset=next_offset,
                     settings=settings,
-                    background_tasks=background_tasks,
                     backend_url=base_url,
                     gemini_api_key=gemini_api_key,
+                    workspace_id=workspace_id,
                 )
             else:
                 db.table("videos").update(
@@ -234,35 +267,37 @@ def process_video_task(
                     video_id=video_id,
                     step="extract_frames",
                     offset=0.0,
-                    db=db,
                     settings=settings,
-                    background_tasks=background_tasks,
                     backend_url=base_url,
                     gemini_api_key=gemini_api_key,
+                    workspace_id=workspace_id,
                 )
-        except Exception as e_fallback:
-            logger.error(f"Fallback transcription failed: {e_fallback}", exc_info=True)
+        except Exception as exc_fallback:
+            logger.error(
+                "Fallback transcription failed: %s", exc_fallback, exc_info=True
+            )
             db.table("videos").update({"status": "failed"}).eq("id", video_id).execute()
-            raise e_fallback
+            raise exc_fallback
 
     elif step == "extract_frames":
         tmp_video = os.path.join(
             tempfile.gettempdir(), f"video_{video_id}_{offset}.mp4"
         )
+        extracted_any_frame = False
         try:
             try:
                 download_video_segment(
                     yt_url,
                     offset,
-                    offset + 600.0,
+                    offset + SEGMENT_WINDOW_SECONDS,
                     tmp_video,
                     youtube_proxy=settings.YOUTUBE_PROXY,
                 )
                 frames = extract_frames_from_video(tmp_video, interval_sec=10.0)
+                extracted_any_frame = len(frames) > 0
 
                 prev_img = None
                 for timestamp, frame_bytes in frames:
-                    # Decode frame bytes to CV image for SSIM calculation
                     nparr = np.frombuffer(frame_bytes, np.uint8)
                     img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
                     if img is None:
@@ -271,22 +306,21 @@ def process_video_task(
                     if prev_img is not None:
                         sim = calculate_ssim(img, prev_img)
                         if sim >= 0.95:
-                            # Skip duplicate frame
                             continue
 
                     prev_img = img
 
-                    # Run vision model and store
                     slide_analysis = analyze_frame_with_gemini(
                         frame_bytes, api_key=gemini_api_key
                     )
                     if not slide_analysis or not slide_analysis.contains_new_content:
                         continue
 
-                    storage_path = f"{video_id}/{offset + timestamp}.webp"
+                    start_time = offset + timestamp
+                    end_time = start_time + 10.0
+                    storage_path = f"{video_id}/{start_time}.webp"
                     storage_url = f"https://mock.storage/{storage_path}"
 
-                    # Upload to Supabase Storage if configured and not in test mode
                     if not ("pytest" in sys.modules or not settings.SUPABASE_URL):
                         try:
                             db.storage.from_("video-frames").upload(
@@ -297,33 +331,45 @@ def process_video_task(
                             storage_url = db.storage.from_(
                                 "video-frames"
                             ).get_public_url(storage_path)
-                        except Exception as e:
+                        except Exception as exc_storage:
                             logger.error(
-                                f"Failed to upload to storage: {e}", exc_info=True
+                                "Failed to upload frame to storage: %s",
+                                exc_storage,
+                                exc_info=True,
                             )
 
                     db.table("video_chunks").insert(
                         {
                             "video_id": video_id,
-                            "content": f"Slide: {slide_analysis.slide_title or ''}\nOCR Text: {slide_analysis.ocr_text}\nVisual Description: {slide_analysis.visual_description}",
+                            "content": (
+                                f"Slide: {slide_analysis.slide_title or ''}\n"
+                                f"OCR Text: {slide_analysis.ocr_text}\n"
+                                f"Visual Description: {slide_analysis.visual_description}"
+                            ),
                             "embedding": get_embedding(
                                 slide_analysis.ocr_text, api_key=gemini_api_key
                             ),
-                            "start_time": offset + timestamp,
-                            "end_time": offset + timestamp + 10.0,
+                            "start_time": start_time,
+                            "end_time": end_time,
                             "chunk_type": "visual_frame",
                             "image_url": storage_url,
-                            "metadata": {
-                                "slide_title": slide_analysis.slide_title,
-                                "code_snippets": slide_analysis.code_snippets,
-                            },
+                            "metadata": _build_chunk_metadata(
+                                video_id=video_id,
+                                workspace_id=workspace_id,
+                                channel_name=channel_name,
+                                start_time=start_time,
+                                end_time=end_time,
+                                extra={
+                                    "slide_title": slide_analysis.slide_title,
+                                    "code_snippets": slide_analysis.code_snippets,
+                                },
+                            ),
                         }
                     ).execute()
-            except Exception as e:
-                # If frame extraction fails, check if we already have transcript chunks.
-                # If so, we can proceed to completed so the RAG workspace is still active!
-                # Otherwise, we mark the video as failed.
-                logger.error(f"Frame extraction segment failed: {e}", exc_info=True)
+            except Exception as exc_frame:
+                logger.error(
+                    "Frame extraction segment failed: %s", exc_frame, exc_info=True
+                )
                 chunks_res = (
                     db.table("video_chunks")
                     .select("id")
@@ -335,79 +381,85 @@ def process_video_task(
                     logger.warning(
                         "Transcript chunks exist. Completing video without further visual frames."
                     )
-                    duration = video.get("duration") or 3600.0
+                    final_offset = (
+                        known_duration
+                        if known_duration is not None
+                        else offset + SEGMENT_WINDOW_SECONDS
+                    )
                     db.table("videos").update(
-                        {"status": "completed", "current_offset": duration}
+                        {"status": "completed", "current_offset": final_offset}
                     ).eq("id", video_id).execute()
                     return {"status": "ok"}
-                else:
-                    db.table("videos").update({"status": "failed"}).eq(
-                        "id", video_id
-                    ).execute()
-                    raise e
+                db.table("videos").update({"status": "failed"}).eq(
+                    "id", video_id
+                ).execute()
+                raise exc_frame
         finally:
             if os.path.exists(tmp_video):
                 try:
                     os.remove(tmp_video)
-                except Exception:
+                except OSError:
                     pass
 
-        # Schedule next video segment or mark completed
-        duration = video.get("duration") or 3600.0
-        if offset + 600.0 < duration:
+        has_more_frames = bool(
+            known_duration is not None
+            and offset + SEGMENT_WINDOW_SECONDS < known_duration
+            and extracted_any_frame
+        )
+        if has_more_frames:
+            next_offset = offset + SEGMENT_WINDOW_SECONDS
             db.table("videos").update(
-                {"status": "processing_frames", "current_offset": offset + 600.0}
+                {"status": "processing_frames", "current_offset": next_offset}
             ).eq("id", video_id).execute()
 
             dispatch_ingest_task(
                 video_id=video_id,
                 step="extract_frames",
-                offset=offset + 600.0,
-                db=db,
+                offset=next_offset,
                 settings=settings,
-                background_tasks=background_tasks,
                 backend_url=base_url,
                 gemini_api_key=gemini_api_key,
+                workspace_id=workspace_id,
             )
         else:
+            final_offset = known_duration if known_duration is not None else offset
             db.table("videos").update(
-                {"status": "completed", "current_offset": duration}
+                {"status": "completed", "current_offset": final_offset}
             ).eq("id", video_id).execute()
 
     return {"status": "ok"}
 
 
-@router.post("/api/v1/internal/process-video")
+@router.post(
+    "/api/v1/internal/process-video",
+    response_model=WebhookStatusResponse,
+)
 async def process_video_webhook(
-    req_data: dict,
+    req_data: ProcessVideoWebhookRequest,
     request: Request,
-    background_tasks: BackgroundTasks,
     db: SupabaseClient | None = Depends(get_supabase),
     settings: Settings = Depends(get_settings),
-    sig_verify=Depends(verify_qstash_signature),
+    sig_verify: None = Depends(verify_qstash_signature),
 ):
-    video_id = req_data.get("video_id")
-    step = req_data.get("step")
-    offset = req_data.get("offset", 0.0)
-    gemini_api_key = req_data.get("gemini_api_key")
-
-    # Ingest / webhook requests can infer backend_url
-    backend_url = resolve_backend_url(request, settings)
-
     if db is None:
         raise HTTPException(status_code=500, detail="Database client is not configured")
 
+    backend_url = resolve_backend_url(request, settings)
+
     try:
-        res = process_video_task(
-            video_id=video_id,
-            step=step,
-            offset=offset,
-            db=db,
-            settings=settings,
-            background_tasks=background_tasks,
-            backend_url=backend_url,
-            gemini_api_key=gemini_api_key,
+        result = await anyio.to_thread.run_sync(
+            functools.partial(
+                process_video_task,
+                video_id=req_data.video_id,
+                step=req_data.step,
+                offset=req_data.offset,
+                db=db,
+                settings=settings,
+                backend_url=backend_url,
+                gemini_api_key=req_data.gemini_api_key,
+                workspace_id=req_data.workspace_id,
+            )
         )
-        return res
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+        return WebhookStatusResponse(status=result["status"])
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
