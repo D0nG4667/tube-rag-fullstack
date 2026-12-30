@@ -207,3 +207,139 @@ def test_is_gemini_quota_error():
     assert is_gemini_quota_error(RuntimeError("RESOURCE_EXHAUSTED")) is True
     assert is_gemini_quota_error(RuntimeError("invalid API_KEY")) is True
     assert is_gemini_quota_error(RuntimeError("unrelated network timeout")) is False
+
+
+def _parse_sse_events(body: str) -> list[tuple[str, dict]]:
+    import json
+
+    events: list[tuple[str, dict]] = []
+    for block in body.split("\n\n"):
+        if not block.strip():
+            continue
+        event_name = "message"
+        data_lines: list[str] = []
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event_name = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line.split(":", 1)[1].strip())
+        if data_lines:
+            events.append((event_name, json.loads("\n".join(data_lines))))
+    return events
+
+
+def test_chat_stream_single_video_success():
+    mock_db = MagicMock()
+    mock_rpc = MagicMock()
+    mock_rpc.execute.return_value = MagicMock(
+        data=[
+            {
+                "chunk_id": "chunk-1",
+                "content": "Streaming explanation content",
+                "start_time": 2.0,
+                "end_time": 12.0,
+                "chunk_type": "transcript",
+                "image_url": None,
+                "metadata": {},
+                "combined_score": 0.92,
+            }
+        ]
+    )
+    mock_db.rpc.return_value = mock_rpc
+    app.dependency_overrides[get_supabase] = lambda: mock_db
+
+    try:
+        response = client.post(
+            "/api/v1/chat/stream",
+            json={"video_id": VALID_VIDEO_UUID, "message": "Explain this concept"},
+        )
+        assert response.status_code == 200
+        assert "text/event-stream" in response.headers["content-type"]
+
+        events = _parse_sse_events(response.text)
+        assert events[0][0] == "sources"
+        assert len(events[0][1]["sources"]) == 1
+        delta_text = "".join(data["text"] for name, data in events if name == "delta")
+        assert len([1 for name, _ in events if name == "delta"]) >= 2
+        assert "[Transcript @ 00:02](cite:transcript:2)" in delta_text
+        assert events[-1][0] == "done"
+        assert events[-1][1]["response"] == delta_text
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_chat_stream_workspace_multi_video():
+    mock_db = MagicMock()
+    mock_rpc = MagicMock()
+    mock_rpc.execute.side_effect = [
+        MagicMock(
+            data=[
+                {
+                    "chunk_id": "chunk-ws-1",
+                    "video_id": VALID_VIDEO_UUID,
+                    "video_title": "Lecture 1",
+                    "youtube_id": "aaaaaaaaaaa",
+                    "content": "Eventual consistency trade-off.",
+                    "start_time": 10.0,
+                    "end_time": 20.0,
+                    "chunk_type": "transcript",
+                    "image_url": None,
+                    "metadata": {},
+                    "combined_score": 0.88,
+                }
+            ]
+        ),
+        MagicMock(data=[]),
+    ]
+    mock_db.rpc.return_value = mock_rpc
+    app.dependency_overrides[get_supabase] = lambda: mock_db
+
+    try:
+        response = client.post(
+            "/api/v1/chat/stream",
+            json={
+                "video_ids": [VALID_VIDEO_UUID, SECOND_VIDEO_UUID],
+                "message": "Compare consistency models",
+            },
+        )
+        assert response.status_code == 200
+        events = _parse_sse_events(response.text)
+        assert events[0][0] == "sources"
+        assert len(events[0][1]["research_queries"]) == 2
+        assert len(events[0][1]["sources"]) == 1
+        assert events[-1][0] == "done"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_chat_stream_demo_and_empty_results():
+    mock_db = MagicMock()
+    mock_rpc = MagicMock()
+    mock_rpc.execute.return_value = MagicMock(data=[])
+    mock_db.rpc.return_value = mock_rpc
+    app.dependency_overrides[get_supabase] = lambda: mock_db
+
+    try:
+        demo_res = client.post(
+            "/api/v1/chat/stream",
+            json={"video_id": "mock-id-1", "message": "Hello demo"},
+        )
+        assert demo_res.status_code == 200
+        demo_events = _parse_sse_events(demo_res.text)
+        assert demo_events[0][0] == "sources"
+        assert len(demo_events[0][1]["sources"]) == 1
+        assert "interactive demo workspace" in demo_events[-1][1]["response"]
+
+        empty_res = client.post(
+            "/api/v1/chat/stream",
+            json={"video_id": VALID_VIDEO_UUID, "message": "Missing topic"},
+        )
+        assert empty_res.status_code == 200
+        empty_events = _parse_sse_events(empty_res.text)
+        assert empty_events[0][0] == "sources"
+        assert empty_events[0][1]["sources"] == []
+        assert (
+            "I couldn't find any indexed transcripts" in empty_events[-1][1]["response"]
+        )
+    finally:
+        app.dependency_overrides.clear()

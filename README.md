@@ -32,8 +32,8 @@ The codebase is organized as a monorepo containing two distinct root packages:
 2. **Serverless QStash Ingestion Queue:** All asynchronous ingestion jobs are dispatched exclusively via Upstash QStash (`QSTASH_URL` supported for local QStash dev servers) — no `BackgroundTasks`, Celery, Redis, or startup daemon threads.
 3. **Single-Video & Multi-Video Workspace RAG:**
    * Generates a hypothetical technical answer (HyDE) for single-video queries and decomposes cross-video synthesis queries (up to 10 videos per workspace) into parallel research vectors.
-   * Executes hybrid semantic/full-text search (`hybrid_search` / `hybrid_search_workspace`) against Supabase pgvector with Reciprocal Rank Fusion (RRF).
-   * Renders interactive playback and cross-video citations (`[VideoTitle @ MM:SS]`), code blocks, tables, and viewport-clamped `visual_frame` slide hover previews.
+   * Executes hybrid semantic/full-text search (`hybrid_search` / `hybrid_search_workspace`) against Supabase pgvector with Reciprocal Rank Fusion (RRF), streaming answers token-by-token over Server-Sent Events (`POST /api/v1/chat/stream`) with automatic buffered fallback (`POST /api/v1/chat/query`).
+   * Renders interactive playback and cross-video citations (`[VideoTitle @ MM:SS]`), code blocks, tables, and accessible hover/focus/tap `visual_frame` slide previews.
 4. **Client-Side Cryptography (BYOK):** Secures user Gemini API keys with client-side AES-GCM + PBKDF2 in `localStorage`. Decrypted keys live strictly in React memory (never `sessionStorage`), are scrubbed from Sentry events, and are sent on demand via `X-Gemini-API-Key`.
 5. **Resizable 3-Column Studio Layout:** Incorporates a workspace/video drawer (left), video player & chat console (center), and StudyStudio (right), with responsive mobile tabs and accessible dialog/keyboard support.
 6. **StudyStudio Outlines, Podcasts, Mindmaps & Notes:**

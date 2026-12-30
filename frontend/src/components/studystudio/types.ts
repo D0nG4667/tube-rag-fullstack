@@ -1,3 +1,5 @@
+import type { ShowToastFn } from "@/components/dashboard/types";
+
 export interface DialogueTurn {
 	host: string;
 	text: string;
@@ -30,7 +32,7 @@ export interface StudyStudioProps {
 	onToggleOpen: () => void;
 	locale?: string;
 	onApiKeyExpired?: () => void;
-	onShowToast?: (msg: string, type: "success" | "error" | "info") => void;
+	onShowToast?: ShowToastFn;
 }
 
 export function formatTime(secs: number): string {

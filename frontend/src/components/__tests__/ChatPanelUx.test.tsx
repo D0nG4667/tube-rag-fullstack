@@ -98,4 +98,47 @@ describe("ChatPanel UX", () => {
 		fireEvent.click(clearBtn);
 		assert.equal(screen.queryByText("Recovered grounded answer."), null);
 	});
+
+	it("streams incremental SSE response tokens into the assistant bubble", async () => {
+		const encoder = new TextEncoder();
+		const sseBody = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(
+					encoder.encode('event: sources\ndata: {"sources":[]}\n\n'),
+				);
+				controller.enqueue(
+					encoder.encode('event: delta\ndata: {"text":"Streamed "}\n\n'),
+				);
+				controller.enqueue(
+					encoder.encode('event: delta\ndata: {"text":"answer!"}\n\n'),
+				);
+				controller.enqueue(
+					encoder.encode(
+						'event: done\ndata: {"response":"Streamed answer!"}\n\n',
+					),
+				);
+				controller.close();
+			},
+		});
+
+		globalThis.fetch = (async () =>
+			new Response(sseBody, {
+				status: 200,
+				headers: { "Content-Type": "text/event-stream" },
+			})) as typeof fetch;
+
+		render(
+			<ChatPanel videoId="vid-1" videoStatus="completed" onSeek={mock.fn()} />,
+		);
+
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: /Summarize the key takeaways with timestamps/i,
+			}),
+		);
+
+		await waitFor(() => {
+			assert.ok(screen.getByText("Streamed answer!"));
+		});
+	});
 });

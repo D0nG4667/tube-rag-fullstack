@@ -17,8 +17,12 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import type React from "react";
-import { useState } from "react";
-import type { VideoNode, WorkspaceItem } from "@/components/dashboard/types";
+import { useEffect, useRef, useState } from "react";
+import type {
+	ShowToastFn,
+	VideoNode,
+	WorkspaceItem,
+} from "@/components/dashboard/types";
 import { WorkspaceManagerSection } from "@/components/drawer/WorkspaceManagerSection";
 import Footer from "@/components/Footer";
 import {
@@ -43,7 +47,7 @@ export interface ControlDrawerProps {
 	isOpen: boolean;
 	onToggleOpen: () => void;
 	locale?: string;
-	onShowToast?: (msg: string, type: "success" | "error" | "info") => void;
+	onShowToast?: ShowToastFn;
 }
 
 const DEFAULT_YT_IDS = new Set(["dQw4w9WgXcQ", "-9bo8HlSxwQ"]);
@@ -70,6 +74,22 @@ export function ControlDrawer({
 	const [errorMsg, setErrorMsg] = useState("");
 	const [searchQuery, setSearchQuery] = useState("");
 	const [videoToDelete, setVideoToDelete] = useState<VideoNode | null>(null);
+	const [pendingDeleteIds, setPendingDeleteIds] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const deleteTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+		new Map(),
+	);
+
+	useEffect(() => {
+		const timers = deleteTimersRef.current;
+		return () => {
+			for (const timer of timers.values()) {
+				clearTimeout(timer);
+			}
+			timers.clear();
+		};
+	}, []);
 
 	const [manualPasteVideo, setManualPasteVideo] = useState<VideoNode | null>(
 		null,
@@ -166,33 +186,78 @@ export function ControlDrawer({
 		}
 	};
 
-	const confirmDeleteVideo = async () => {
+	const confirmDeleteVideo = () => {
 		if (!videoToDelete) return;
-		const targetId = videoToDelete.id;
+		const target = videoToDelete;
+		const targetId = target.id;
+		const targetTitle = target.title || target.youtube_id;
 		setVideoToDelete(null);
 
-		try {
-			const response = await fetch(
-				`${process.env.NEXT_PUBLIC_API_URL}/api/v1/videos/${targetId}`,
-				{
-					method: "DELETE",
-				},
-			);
+		setPendingDeleteIds((prev) => {
+			const next = new Set(prev);
+			next.add(targetId);
+			return next;
+		});
 
-			if (!response.ok) {
-				throw new Error("Failed to delete video node");
+		const restoreVideo = () => {
+			const existingTimer = deleteTimersRef.current.get(targetId);
+			if (existingTimer) {
+				clearTimeout(existingTimer);
+				deleteTimersRef.current.delete(targetId);
 			}
+			setPendingDeleteIds((prev) => {
+				const next = new Set(prev);
+				next.delete(targetId);
+				return next;
+			});
+			onShowToast?.(t.videoRestoredToast, "info");
+		};
 
-			onIngestSuccess();
-		} catch (err) {
-			onShowToast?.(
-				err instanceof Error ? err.message : "Failed to delete video",
-				"error",
+		const timer = setTimeout(async () => {
+			deleteTimersRef.current.delete(targetId);
+			try {
+				const response = await fetch(
+					`${process.env.NEXT_PUBLIC_API_URL}/api/v1/videos/${targetId}`,
+					{
+						method: "DELETE",
+					},
+				);
+				if (!response.ok) {
+					throw new Error("Failed to delete video node");
+				}
+				onIngestSuccess();
+			} catch (err) {
+				setPendingDeleteIds((prev) => {
+					const next = new Set(prev);
+					next.delete(targetId);
+					return next;
+				});
+				onShowToast?.(
+					err instanceof Error ? err.message : "Failed to delete video",
+					"error",
+				);
+			}
+		}, 5000);
+
+		deleteTimersRef.current.set(targetId, timer);
+
+		if (onShowToast) {
+			onShowToast(
+				t.videoDeletedUndoToast.replace("{title}", targetTitle),
+				"info",
+				{
+					durationMs: 5000,
+					action: {
+						label: t.undoBtn,
+						onClick: restoreVideo,
+					},
+				},
 			);
 		}
 	};
 
 	const filteredVideos = videos.filter((vid) => {
+		if (pendingDeleteIds.has(vid.id)) return false;
 		const q = searchQuery.toLowerCase();
 		return (
 			vid.title?.toLowerCase().includes(q) ||

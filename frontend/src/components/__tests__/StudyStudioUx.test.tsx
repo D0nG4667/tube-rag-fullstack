@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
+import { MindmapTab } from "../studystudio/MindmapTab";
 import { NotesTab } from "../studystudio/NotesTab";
 import { OutlineTab } from "../studystudio/OutlineTab";
 import { PodcastTab } from "../studystudio/PodcastTab";
@@ -146,5 +147,43 @@ describe("StudyStudio UX recovery & podcast timing", () => {
 		fireEvent.click(firstTurnBtn);
 		assert.equal(onSelectTurn.mock.callCount(), 1);
 		assert.equal(onSelectTurn.mock.calls[0].arguments[0], 0);
+	});
+
+	it("renders an inline clickable SVG preview in MindmapTab that opens fullscreen view", () => {
+		const onOpenFullscreen = mock.fn();
+		render(
+			<MindmapTab
+				mindmap={{
+					subject: "RAG Architecture",
+					branches: [
+						{
+							title: "Retrieval",
+							leaves: [{ text: "Hybrid Search", seconds: 42 }],
+						},
+					],
+				}}
+				loading={false}
+				error={null}
+				isRtl={false}
+				tabLabel="Concept Map"
+				emptyLabel="No Concept Mindmap"
+				generateLabel="Generate Concept Map"
+				regenerateLabel="Regenerate"
+				retryLabel="Retry"
+				fullscreenLabel="Fullscreen Graph"
+				previewLabel="Open interactive fullscreen mindmap"
+				seekToLabel="Seek playback to"
+				onGenerate={mock.fn()}
+				onDownloadSvg={mock.fn()}
+				onOpenFullscreen={onOpenFullscreen}
+				onSeek={mock.fn()}
+			/>,
+		);
+
+		const previewBtn = screen.getByRole("button", {
+			name: "Open interactive fullscreen mindmap",
+		});
+		fireEvent.click(previewBtn);
+		assert.equal(onOpenFullscreen.mock.callCount(), 1);
 	});
 });

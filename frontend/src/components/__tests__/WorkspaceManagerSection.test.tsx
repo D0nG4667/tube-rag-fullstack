@@ -148,4 +148,68 @@ describe("WorkspaceManagerSection", () => {
 		assert.equal(overflowBtn.hasAttribute("disabled"), true);
 		assert.equal(existingBtn.hasAttribute("disabled"), false);
 	});
+
+	it("collapses new workspace creation behind the + New toggle and supports optimistic delete with Undo", async () => {
+		let deleteCalled = false;
+		globalThis.fetch = (async () => {
+			deleteCalled = true;
+			return new Response(JSON.stringify({ status: "ok" }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as typeof fetch;
+
+		let toastAction: { label: string; onClick: () => void } | undefined;
+		const onShowToast = mock.fn(
+			(
+				_msg: string,
+				_type?: "success" | "error" | "info",
+				options?: { action?: { label: string; onClick: () => void } },
+			) => {
+				toastAction = options?.action;
+			},
+		);
+
+		render(
+			<WorkspaceManagerSection
+				workspaces={[
+					{
+						id: "ws-temp",
+						name: "Temp Research",
+						video_ids: [],
+					},
+				]}
+				videos={[]}
+				selectedWorkspaceId={null}
+				onSelectWorkspace={mock.fn()}
+				onRefreshWorkspaces={mock.fn()}
+				onShowToast={onShowToast}
+			/>,
+		);
+
+		// Create input is collapsed by default for progressive disclosure
+		assert.equal(
+			screen.queryByPlaceholderText("New workspace folder..."),
+			null,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+		assert.ok(screen.getByPlaceholderText("New workspace folder..."));
+
+		// Confirm delete triggers optimistic removal and exposes Undo action
+		fireEvent.click(
+			screen.getByRole("button", { name: /Delete Workspace: Temp Research/i }),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+		assert.equal(screen.queryByText("Temp Research"), null);
+		assert.equal(deleteCalled, false);
+		assert.equal(toastAction?.label, "Undo");
+
+		// Undo restores immediately without calling DELETE
+		toastAction?.onClick();
+		await waitFor(() => {
+			assert.ok(screen.getByText("Temp Research"));
+		});
+		assert.equal(deleteCalled, false);
+	});
 });

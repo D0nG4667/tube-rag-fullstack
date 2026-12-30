@@ -29,7 +29,7 @@ import { decryptApiKey, encryptApiKey } from "@/lib/crypto";
 import { type Locale, translations } from "@/lib/translations";
 import { cn } from "@/lib/utils";
 import { ByokSettingsDialog } from "./dashboard/ByokSettingsDialog";
-import type { ToastMessage } from "./dashboard/types";
+import type { ShowToastFn, ToastMessage } from "./dashboard/types";
 import { UnlockKeyDialog } from "./dashboard/UnlockKeyDialog";
 import { useVideos } from "./dashboard/useVideos";
 import { WorkspaceHeader } from "./dashboard/WorkspaceHeader";
@@ -110,14 +110,14 @@ export function DashboardClient({ locale }: { locale: string }) {
 		};
 	}, []);
 
-	const showToast = useCallback(
-		(text: string, type: ToastMessage["type"] = "success") => {
+	const showToast = useCallback<ShowToastFn>(
+		(text, type = "success", options) => {
 			if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-			setToastMessage({ text, type });
+			setToastMessage({ text, type, action: options?.action });
 			toastTimerRef.current = setTimeout(() => {
 				setToastMessage(null);
 				toastTimerRef.current = null;
-			}, 3000);
+			}, options?.durationMs ?? 3000);
 		},
 		[],
 	);
@@ -371,8 +371,8 @@ export function DashboardClient({ locale }: { locale: string }) {
 													}
 													aria-label={
 														isMobileVideoCollapsed
-															? "Expand Video"
-															: "Collapse Video"
+															? t.expandVideo
+															: t.collapseVideo
 													}
 													className="min-h-[44px] min-w-[44px] p-1.5 rounded-lg border border-border bg-muted/50 text-muted-foreground hover:text-foreground transition flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 												>
@@ -633,6 +633,23 @@ export function DashboardClient({ locale }: { locale: string }) {
 							/>
 						)}
 						<span>{toastMessage.text}</span>
+						{toastMessage.action && (
+							<button
+								type="button"
+								onClick={() => {
+									const action = toastMessage.action;
+									if (toastTimerRef.current) {
+										clearTimeout(toastTimerRef.current);
+										toastTimerRef.current = null;
+									}
+									setToastMessage(null);
+									action?.onClick();
+								}}
+								className="min-h-[36px] lg:min-h-0 px-2.5 py-1 rounded-lg bg-accent-cyan hover:bg-cyan-400 text-zinc-950 font-bold text-xs transition shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+							>
+								{toastMessage.action.label}
+							</button>
+						)}
 					</div>
 				</div>
 			)}

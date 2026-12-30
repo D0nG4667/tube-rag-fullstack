@@ -15,9 +15,12 @@ import {
 	PenTool,
 	Printer,
 	Radio,
+	RotateCcw,
 	Share2,
 	Twitter,
 	X,
+	ZoomIn,
+	ZoomOut,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -100,6 +103,16 @@ export function StudyStudio({
 	const [loadingMindmap, setLoadingMindmap] = useState(false);
 	const [mindmapError, setMindmapError] = useState<string | null>(null);
 	const [isFullscreenMindmap, setIsFullscreenMindmap] = useState(false);
+	const [mindmapZoom, setMindmapZoom] = useState(1);
+	const [mindmapPan, setMindmapPan] = useState({ x: 0, y: 0 });
+	const [isPanningMindmap, setIsPanningMindmap] = useState(false);
+	const panStartRef = useRef<{
+		pointerX: number;
+		pointerY: number;
+		originX: number;
+		originY: number;
+		moved: boolean;
+	} | null>(null);
 
 	const turnTimings = useMemo(
 		() => computeTurnTimings(podcastScript, duration),
@@ -204,8 +217,12 @@ export function StudyStudio({
 		};
 	}, [isShareOpen]);
 
-	// Close fullscreen mindmap on Escape
+	// Close fullscreen mindmap on Escape and reset pan/zoom state when toggled
 	useEffect(() => {
+		setMindmapZoom(1);
+		setMindmapPan({ x: 0, y: 0 });
+		setIsPanningMindmap(false);
+		panStartRef.current = null;
 		if (!isFullscreenMindmap) return;
 		const handleKeyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") setIsFullscreenMindmap(false);
@@ -213,6 +230,12 @@ export function StudyStudio({
 		document.addEventListener("keydown", handleKeyDown);
 		return () => document.removeEventListener("keydown", handleKeyDown);
 	}, [isFullscreenMindmap]);
+
+	const clampZoom = (val: number) => Math.min(2.5, Math.max(0.5, val));
+	const handleResetMindmapView = () => {
+		setMindmapZoom(1);
+		setMindmapPan({ x: 0, y: 0 });
+	};
 
 	// Restore printMode after print dialog finishes
 	useEffect(() => {
@@ -815,7 +838,7 @@ export function StudyStudio({
 						<button
 							type="button"
 							onClick={onToggleOpen}
-							aria-label={isRtl ? "إغلاق استوديو الدراسة" : "Close StudyStudio"}
+							aria-label={t.closeStudyStudio}
 							className="hidden lg:flex w-9 h-9 rounded-lg border border-border bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 						>
 							<X className="w-4 h-4" aria-hidden="true" />
@@ -989,6 +1012,7 @@ export function StudyStudio({
 										regenerateLabel={t.regenerateBtn}
 										retryLabel={t.retryBtn}
 										fullscreenLabel={t.fullscreenGraph}
+										previewLabel={t.mindmapPreviewLabel}
 										seekToLabel={t.seekPlaybackTo}
 										onGenerate={generateMindmap}
 										onDownloadSvg={() => {
@@ -1079,35 +1103,135 @@ export function StudyStudio({
 								{videoTitle}
 							</span>
 						</div>
-						<div className="flex items-center gap-2 shrink-0">
+						<div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+							<div className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 p-0.5">
+								<button
+									type="button"
+									onClick={() =>
+										setMindmapZoom((z) =>
+											clampZoom(Number((z - 0.2).toFixed(2))),
+										)
+									}
+									aria-label={t.zoomOut}
+									title={t.zoomOut}
+									className="min-h-[44px] min-w-[44px] lg:min-h-[30px] lg:min-w-[30px] rounded-md text-zinc-200 hover:bg-zinc-800 flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+								>
+									<ZoomOut className="w-4 h-4" aria-hidden="true" />
+								</button>
+								<span className="text-[11px] font-mono text-zinc-300 min-w-[42px] text-center select-none">
+									{Math.round(mindmapZoom * 100)}%
+								</span>
+								<button
+									type="button"
+									onClick={() =>
+										setMindmapZoom((z) =>
+											clampZoom(Number((z + 0.2).toFixed(2))),
+										)
+									}
+									aria-label={t.zoomIn}
+									title={t.zoomIn}
+									className="min-h-[44px] min-w-[44px] lg:min-h-[30px] lg:min-w-[30px] rounded-md text-zinc-200 hover:bg-zinc-800 flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+								>
+									<ZoomIn className="w-4 h-4" aria-hidden="true" />
+								</button>
+								<button
+									type="button"
+									onClick={handleResetMindmapView}
+									aria-label={t.resetZoom}
+									title={t.resetZoom}
+									className="min-h-[44px] min-w-[44px] lg:min-h-[30px] lg:min-w-[30px] rounded-md text-zinc-200 hover:bg-zinc-800 flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+								>
+									<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+								</button>
+							</div>
 							<button
 								type="button"
 								onClick={printMindmapGraph}
-								className="min-h-[44px] lg:min-h-0 px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+								className="min-h-[44px] lg:min-h-[34px] px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 							>
 								{t.downloadPdf}
 							</button>
 							<button
 								type="button"
 								onClick={() => setIsFullscreenMindmap(false)}
-								className="min-h-[44px] lg:min-h-0 px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 hover:bg-rose-500/25 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+								className="min-h-[44px] lg:min-h-[34px] px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-300 hover:bg-rose-500/25 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
 							>
 								{t.closeFullscreen}
 							</button>
 						</div>
 					</div>
 
-					<div className="flex-1 flex items-center justify-center bg-zinc-950/40 rounded-2xl border border-zinc-800 shadow-inner relative overflow-hidden select-none">
-						<MindmapSvg
-							data={mindmap}
-							idPrefix="fullscreen"
-							className="w-full h-full max-w-5xl max-h-[85vh]"
-							interactive
-							onSelectLeaf={(seconds) => {
-								onSeek(seconds);
-								setIsFullscreenMindmap(false);
+					<div
+						onWheel={(e) => {
+							e.preventDefault();
+							const delta = e.deltaY < 0 ? 0.12 : -0.12;
+							setMindmapZoom((z) => clampZoom(Number((z + delta).toFixed(2))));
+						}}
+						onPointerDown={(e) => {
+							if (e.button !== 0) return;
+							panStartRef.current = {
+								pointerX: e.clientX,
+								pointerY: e.clientY,
+								originX: mindmapPan.x,
+								originY: mindmapPan.y,
+								moved: false,
+							};
+							setIsPanningMindmap(true);
+						}}
+						onPointerMove={(e) => {
+							const start = panStartRef.current;
+							if (!start) return;
+							const dx = e.clientX - start.pointerX;
+							const dy = e.clientY - start.pointerY;
+							if (Math.hypot(dx, dy) > 5) {
+								start.moved = true;
+							}
+							if (start.moved) {
+								setMindmapPan({
+									x: start.originX + dx,
+									y: start.originY + dy,
+								});
+							}
+						}}
+						onPointerUp={() => {
+							setIsPanningMindmap(false);
+							if (panStartRef.current && !panStartRef.current.moved) {
+								panStartRef.current = null;
+							} else {
+								setTimeout(() => {
+									panStartRef.current = null;
+								}, 0);
+							}
+						}}
+						onPointerLeave={() => {
+							setIsPanningMindmap(false);
+							panStartRef.current = null;
+						}}
+						className={`flex-1 flex items-center justify-center bg-zinc-950/40 rounded-2xl border border-zinc-800 shadow-inner relative overflow-hidden select-none touch-none ${
+							isPanningMindmap ? "cursor-grabbing" : "cursor-grab"
+						}`}
+					>
+						<div
+							style={{
+								transform: `translate(${mindmapPan.x}px, ${mindmapPan.y}px) scale(${mindmapZoom})`,
+								transformOrigin: "center center",
 							}}
-						/>
+							className={`w-full h-full flex items-center justify-center ${
+								isPanningMindmap ? "" : "transition-transform duration-150"
+							}`}
+						>
+							<MindmapSvg
+								data={mindmap}
+								idPrefix="fullscreen"
+								className="w-full h-full max-w-5xl max-h-[85vh]"
+								interactive
+								onSelectLeaf={(seconds) => {
+									if (panStartRef.current?.moved) return;
+									onSeek(seconds);
+									setIsFullscreenMindmap(false);
+								}}
+							/>
+						</div>
 					</div>
 
 					<div className="text-xs text-zinc-400 text-center mt-3 font-medium flex items-center justify-center gap-1.5">
@@ -1115,11 +1239,7 @@ export function StudyStudio({
 							className="w-3.5 h-3.5 text-accent-cyan shrink-0"
 							aria-hidden="true"
 						/>
-						<span>
-							{isRtl
-								? "انقر على أي مفهوم فرعي (أو اضغط Enter) للانتقال إلى موقعه الزمني."
-								: "Click any leaf concept (or press Enter) to seek playback to that timestamp."}
-						</span>
+						<span>{t.panZoomHint}</span>
 					</div>
 				</div>
 			)}

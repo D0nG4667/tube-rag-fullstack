@@ -3,8 +3,14 @@
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
+import { type Locale, translations } from "@/lib/translations";
 
-export function ModeToggle() {
+export interface ModeToggleProps {
+	locale?: string;
+}
+
+export function ModeToggle({ locale = "en" }: ModeToggleProps) {
+	const t = translations[locale as Locale] || translations.en;
 	const { theme, setTheme } = useTheme();
 	const [mounted, setMounted] = useState(false);
 
@@ -23,7 +29,7 @@ export function ModeToggle() {
 
 	const currentTheme = theme === "system" ? "dark" : theme;
 	const label =
-		currentTheme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
+		currentTheme === "dark" ? t.switchToLightMode : t.switchToDarkMode;
 
 	return (
 		<button

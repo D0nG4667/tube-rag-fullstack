@@ -20,7 +20,7 @@ A high-performance FastAPI server optimized for serverless deployments (such as 
    * Offloads synchronous work in `process_video_webhook` via `anyio.to_thread.run_sync` so the event loop is never blocked.
    * Enforces strict `BACKEND_URL` validation (no trusting spoofed `X-Forwarded-Host`/`X-Forwarded-Proto`) and requires `QSTASH_TOKEN` outside local/test environments.
 2. **Multi-Video Workspace RAG & Hybrid Search RPC:**
-   * Supports workspace/playlist CRUD (`/api/v1/workspaces`, capped at 10 videos) and cross-video research queries (`POST /api/v1/chat/query` with `workspace_id` or `video_ids`).
+   * Supports workspace/playlist CRUD (`/api/v1/workspaces`, capped at 10 videos) and cross-video research queries (`POST /api/v1/chat/query` and SSE streaming `POST /api/v1/chat/stream` with `workspace_id` or `video_ids`).
    * Combines pgvector cosine similarity with PostgreSQL GIN Full-Text Search using Reciprocal Rank Fusion (`hybrid_search` and `hybrid_search_workspace`).
    * Stores required chunk metadata (`video_id`, `workspace_id`, `channel_name`, `start_time`, `end_time`) and inserts transcript chunks in batches of 50.
 3. **DRY StudyStudio Notebook Service:**

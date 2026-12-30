@@ -15,6 +15,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Bubble, BubbleContent, BubbleGroup } from "@/components/ui/bubble";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { streamChatQuery } from "@/lib/sseChat";
 import { type Locale, translations } from "@/lib/translations";
 import { getVideoPipelineStage } from "@/lib/videoStatus";
 import { CustomMarkdown, type MarkdownSourceChunk } from "./CustomMarkdown";
@@ -26,6 +27,7 @@ interface Message {
 	text: string;
 	sources?: MarkdownSourceChunk[];
 	isError?: boolean;
+	isStreaming?: boolean;
 	retryPrompt?: string;
 }
 
@@ -195,9 +197,28 @@ export function ChatPanel({
 			role: "user",
 			text: trimmed,
 		};
+		const streamMsgId = `ai-stream-${Date.now()}`;
+		let hasStreamBubble = false;
+		let streamFailed = false;
+
 		setMessages((prev) => [...prev, userMsg]);
 		setInput("");
 		setLoading(true);
+
+		const ensureStreamBubble = (initialSources?: MarkdownSourceChunk[]) => {
+			if (hasStreamBubble) return;
+			hasStreamBubble = true;
+			setMessages((prev) => [
+				...prev,
+				{
+					id: streamMsgId,
+					role: "assistant",
+					text: "",
+					sources: initialSources,
+					isStreaming: true,
+				},
+			]);
+		};
 
 		try {
 			const payload = workspaceId
@@ -213,68 +234,115 @@ export function ChatPanel({
 						message: userMsg.text,
 					};
 
-			const res = await fetch(
-				`${process.env.NEXT_PUBLIC_API_URL}/api/v1/chat/query`,
-				{
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						...(geminiApiKey ? { "X-Gemini-API-Key": geminiApiKey } : {}),
+			await streamChatQuery({
+				apiBaseUrl: process.env.NEXT_PUBLIC_API_URL || "",
+				payload,
+				geminiApiKey,
+				signal: controller.signal,
+				callbacks: {
+					onSources: (sources) => {
+						ensureStreamBubble(sources);
+						setMessages((prev) =>
+							prev.map((m) => (m.id === streamMsgId ? { ...m, sources } : m)),
+						);
 					},
-					body: JSON.stringify(payload),
-					signal: controller.signal,
+					onDelta: (chunk) => {
+						ensureStreamBubble();
+						setMessages((prev) =>
+							prev.map((m) =>
+								m.id === streamMsgId ? { ...m, text: `${m.text}${chunk}` } : m,
+							),
+						);
+					},
+					onDone: (fullResponse) => {
+						ensureStreamBubble();
+						setMessages((prev) =>
+							prev.map((m) =>
+								m.id === streamMsgId
+									? {
+											...m,
+											text: fullResponse || m.text,
+											isStreaming: false,
+										}
+									: m,
+							),
+						);
+					},
+					onError: (err) => {
+						streamFailed = true;
+						const errorText =
+							err.status === 429
+								? isRtl
+									? "تم استهلاك حصة المفتاح الافتراضي لـ Gemini. يرجى إدخال مفتاح Gemini الخاص بك لتخطي هذا الحد."
+									: "Gemini API free tier quota exceeded. Please configure your own Gemini API Key in settings to bypass this limit."
+								: isRtl
+									? "عذراً، فشل وكيل TubeRAG في معالجة طلبك حالياً."
+									: "Apologies, the TubeRAG agent failed to process your request at this time.";
+						if (err.status === 429) {
+							onApiKeyExpired?.();
+						}
+						setMessages((prev) => {
+							if (hasStreamBubble) {
+								return prev.map((m) =>
+									m.id === streamMsgId
+										? {
+												...m,
+												text: errorText,
+												isError: true,
+												isStreaming: false,
+												retryPrompt: userMsg.text,
+											}
+										: m,
+								);
+							}
+							return [
+								...prev,
+								{
+									id: `ai-err-${Date.now()}`,
+									role: "assistant",
+									text: errorText,
+									isError: true,
+									retryPrompt: userMsg.text,
+								},
+							];
+						});
+					},
 				},
-			);
-
-			if (!res.ok) {
-				if (res.status === 429) {
-					onApiKeyExpired?.();
-					setMessages((prev) => [
-						...prev,
-						{
-							id: `ai-429-${Date.now()}`,
-							role: "assistant",
-							text: isRtl
-								? "تم استهلاك حصة المفتاح الافتراضي لـ Gemini. يرجى إدخال مفتاح Gemini الخاص بك لتخطي هذا الحد."
-								: "Gemini API free tier quota exceeded. Please configure your own Gemini API Key in settings to bypass this limit.",
-							isError: true,
-							retryPrompt: userMsg.text,
-						},
-					]);
-					return;
-				}
-				throw new Error("Chat request failed");
-			}
-			const data = (await res.json()) as {
-				response: string;
-				sources?: MarkdownSourceChunk[];
-			};
-
-			setMessages((prev) => [
-				...prev,
-				{
-					id: `ai-res-${Date.now()}`,
-					role: "assistant",
-					text: data.response,
-					sources: data.sources,
-				},
-			]);
+			});
 		} catch (err) {
 			if (err instanceof DOMException && err.name === "AbortError") {
 				return;
 			}
-			setMessages((prev) => [
-				...prev,
-				{
-					id: `ai-err-${Date.now()}`,
-					role: "assistant",
-					text: isRtl
-						? "عذراً، فشل وكيل TubeRAG في معالجة طلبك حالياً."
-						: "Apologies, the TubeRAG agent failed to process your request at this time.",
-					isError: true,
-					retryPrompt: userMsg.text,
-				},
-			]);
+			if (!streamFailed) {
+				const fallbackText = isRtl
+					? "عذراً، فشل وكيل TubeRAG في معالجة طلبك حالياً."
+					: "Apologies, the TubeRAG agent failed to process your request at this time.";
+				setMessages((prev) => {
+					if (hasStreamBubble) {
+						return prev.map((m) =>
+							m.id === streamMsgId
+								? {
+										...m,
+										text: fallbackText,
+										isError: true,
+										isStreaming: false,
+										retryPrompt: userMsg.text,
+									}
+								: m,
+						);
+					}
+					return [
+						...prev,
+						{
+							id: `ai-err-${Date.now()}`,
+							role: "assistant",
+							text: fallbackText,
+							isError: true,
+							retryPrompt: userMsg.text,
+						},
+					];
+				});
+			}
 		} finally {
 			if (abortControllerRef.current === controller) {
 				abortControllerRef.current = null;
@@ -463,7 +531,17 @@ export function ChatPanel({
 												/>
 											)}
 
-											{!isUser && !isWelcome && (
+											{!isUser && msg.isStreaming && (
+												<div className="flex items-center gap-1.5 mt-2 text-[11px] font-medium text-cyan-700 dark:text-cyan-400">
+													<span
+														aria-hidden="true"
+														className="inline-block w-1.5 h-3.5 rounded-sm bg-accent-cyan animate-pulse"
+													/>
+													<span>{t.streamingStatus}</span>
+												</div>
+											)}
+
+											{!isUser && !isWelcome && !msg.isStreaming && (
 												<div className="flex items-center gap-2 mt-2 pt-2 border-t border-border/60">
 													<button
 														type="button"
@@ -538,7 +616,7 @@ export function ChatPanel({
 						</div>
 					)}
 
-					{loading && (
+					{loading && !messages.some((m) => m.isStreaming) && (
 						<Bubble variant="muted" align="start">
 							<BubbleContent className="bg-zinc-100/80 dark:bg-zinc-900/60 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800/50 px-4 py-3 flex flex-col gap-2 min-w-[210px] animate-pulse">
 								<div className="h-2.5 w-4/5 rounded bg-muted-foreground/25" />

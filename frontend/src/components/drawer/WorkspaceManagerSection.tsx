@@ -11,8 +11,12 @@ import {
 	X,
 } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
-import type { VideoNode, WorkspaceItem } from "@/components/dashboard/types";
+import { useEffect, useRef, useState } from "react";
+import type {
+	ShowToastFn,
+	VideoNode,
+	WorkspaceItem,
+} from "@/components/dashboard/types";
 import {
 	Dialog,
 	DialogContent,
@@ -31,7 +35,7 @@ export interface WorkspaceManagerSectionProps {
 	onSelectWorkspace: (workspaceId: string | null) => void;
 	onRefreshWorkspaces: () => void;
 	locale?: string;
-	onShowToast?: (msg: string, type: "success" | "error" | "info") => void;
+	onShowToast?: ShowToastFn;
 }
 
 export function WorkspaceManagerSection({
@@ -44,6 +48,7 @@ export function WorkspaceManagerSection({
 	onShowToast,
 }: WorkspaceManagerSectionProps) {
 	const t = translations[locale as Locale] || translations.en;
+	const [isCreateOpen, setIsCreateOpen] = useState(false);
 	const [newWorkspaceName, setNewWorkspaceName] = useState("");
 	const [creatingWorkspace, setCreatingWorkspace] = useState(false);
 	const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<string | null>(
@@ -52,7 +57,22 @@ export function WorkspaceManagerSection({
 	const [togglingKey, setTogglingKey] = useState<string | null>(null);
 	const [workspaceToDelete, setWorkspaceToDelete] =
 		useState<WorkspaceItem | null>(null);
-	const [isDeleting, setIsDeleting] = useState(false);
+	const [pendingDeleteIds, setPendingDeleteIds] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const deleteTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+		new Map(),
+	);
+
+	useEffect(() => {
+		const timers = deleteTimersRef.current;
+		return () => {
+			for (const timer of timers.values()) {
+				clearTimeout(timer);
+			}
+			timers.clear();
+		};
+	}, []);
 
 	const handleCreateWorkspace = async (e: React.FormEvent<HTMLFormElement>) => {
 		e.preventDefault();
@@ -70,6 +90,7 @@ export function WorkspaceManagerSection({
 			);
 			if (!res.ok) throw new Error("Failed to create workspace");
 			setNewWorkspaceName("");
+			setIsCreateOpen(false);
 			onRefreshWorkspaces();
 			onShowToast?.(t.workspaceCreatedToast, "success");
 		} catch (err) {
@@ -119,75 +140,154 @@ export function WorkspaceManagerSection({
 		}
 	};
 
-	const confirmDeleteWorkspace = async () => {
-		if (!workspaceToDelete || isDeleting) return;
+	const confirmDeleteWorkspace = () => {
+		if (!workspaceToDelete) return;
 		const target = workspaceToDelete;
-		setIsDeleting(true);
-		try {
-			const res = await fetch(
-				`${process.env.NEXT_PUBLIC_API_URL}/api/v1/workspaces/${target.id}`,
-				{ method: "DELETE" },
-			);
-			if (!res.ok) {
-				const errBody = (await res.json().catch(() => ({}))) as {
-					detail?: string;
-				};
-				throw new Error(errBody.detail || "Failed to delete workspace");
-			}
-			if (selectedWorkspaceId === target.id) {
-				onSelectWorkspace(null);
-			}
-			if (expandedWorkspaceId === target.id) {
-				setExpandedWorkspaceId(null);
-			}
-			setWorkspaceToDelete(null);
-			onRefreshWorkspaces();
-			onShowToast?.(t.workspaceDeletedToast, "success");
-		} catch (err) {
-			const msg =
-				err instanceof Error ? err.message : "Failed to delete workspace";
-			onShowToast?.(msg, "error");
-		} finally {
-			setIsDeleting(false);
+		setWorkspaceToDelete(null);
+
+		setPendingDeleteIds((prev) => {
+			const next = new Set(prev);
+			next.add(target.id);
+			return next;
+		});
+
+		const wasSelected = selectedWorkspaceId === target.id;
+		if (wasSelected) {
+			onSelectWorkspace(null);
 		}
+		if (expandedWorkspaceId === target.id) {
+			setExpandedWorkspaceId(null);
+		}
+
+		const restoreWorkspace = () => {
+			const existingTimer = deleteTimersRef.current.get(target.id);
+			if (existingTimer) {
+				clearTimeout(existingTimer);
+				deleteTimersRef.current.delete(target.id);
+			}
+			setPendingDeleteIds((prev) => {
+				const next = new Set(prev);
+				next.delete(target.id);
+				return next;
+			});
+			if (wasSelected) {
+				onSelectWorkspace(target.id);
+			}
+			onShowToast?.(t.workspaceRestoredToast, "info");
+		};
+
+		const timer = setTimeout(async () => {
+			deleteTimersRef.current.delete(target.id);
+			try {
+				const res = await fetch(
+					`${process.env.NEXT_PUBLIC_API_URL}/api/v1/workspaces/${target.id}`,
+					{ method: "DELETE" },
+				);
+				if (!res.ok) {
+					const errBody = (await res.json().catch(() => ({}))) as {
+						detail?: string;
+					};
+					throw new Error(errBody.detail || "Failed to delete workspace");
+				}
+				onRefreshWorkspaces();
+			} catch (err) {
+				setPendingDeleteIds((prev) => {
+					const next = new Set(prev);
+					next.delete(target.id);
+					return next;
+				});
+				if (wasSelected) {
+					onSelectWorkspace(target.id);
+				}
+				const msg =
+					err instanceof Error ? err.message : "Failed to delete workspace";
+				onShowToast?.(msg, "error");
+			}
+		}, 5000);
+
+		deleteTimersRef.current.set(target.id, timer);
+
+		onShowToast?.(
+			t.workspaceDeletedUndoToast.replace("{name}", target.name),
+			"info",
+			{
+				durationMs: 5000,
+				action: {
+					label: t.undoBtn,
+					onClick: restoreWorkspace,
+				},
+			},
+		);
 	};
+
+	const visibleWorkspaces = workspaces.filter(
+		(ws) => !pendingDeleteIds.has(ws.id),
+	);
 
 	return (
 		<div className="flex flex-col gap-2 pb-3 border-b border-border">
-			<span className="text-xs text-muted-foreground font-semibold tracking-wider uppercase flex items-center gap-1.5">
-				<Layers className="w-3.5 h-3.5" aria-hidden="true" />
-				{t.workspacesTitle}
-			</span>
+			<div className="flex items-center justify-between gap-2">
+				<span className="text-xs text-muted-foreground font-semibold tracking-wider uppercase flex items-center gap-1.5 truncate">
+					<Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+					<span className="truncate">{t.workspacesTitle}</span>
+				</span>
 
-			<form onSubmit={handleCreateWorkspace} className="flex gap-1.5">
-				<label htmlFor="workspace-name-input" className="sr-only">
-					{t.newWorkspacePlaceholder}
-				</label>
-				<input
-					id="workspace-name-input"
-					type="text"
-					value={newWorkspaceName}
-					onChange={(e) => setNewWorkspaceName(e.target.value)}
-					placeholder={t.newWorkspacePlaceholder}
-					className="flex-1 min-h-[44px] lg:min-h-0 px-2.5 py-1.5 text-xs rounded-lg bg-muted/60 border border-input focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan text-foreground"
-				/>
 				<button
-					type="submit"
-					disabled={creatingWorkspace || !newWorkspaceName.trim()}
+					type="button"
+					onClick={() => setIsCreateOpen((prev) => !prev)}
+					aria-expanded={isCreateOpen}
 					aria-label={t.createWorkspaceLabel}
-					className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 px-2.5 py-1.5 rounded-lg border border-border bg-muted hover:bg-muted/80 text-foreground disabled:opacity-50 flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+					className="min-h-[36px] lg:min-h-[26px] px-2 py-1 rounded-md border border-border bg-muted/50 hover:bg-muted text-foreground text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 				>
-					{creatingWorkspace ? (
-						<Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+					{isCreateOpen ? (
+						<X className="w-3 h-3" aria-hidden="true" />
 					) : (
-						<Plus className="w-3.5 h-3.5" aria-hidden="true" />
+						<Plus className="w-3 h-3" aria-hidden="true" />
 					)}
+					<span>{isCreateOpen ? t.cancelBtn : t.newWorkspaceBtn}</span>
 				</button>
-			</form>
+			</div>
 
-			{workspaces.length > 0 && (
+			{isCreateOpen && (
+				<form onSubmit={handleCreateWorkspace} className="flex gap-1.5">
+					<label htmlFor="workspace-name-input" className="sr-only">
+						{t.newWorkspacePlaceholder}
+					</label>
+					<input
+						id="workspace-name-input"
+						type="text"
+						value={newWorkspaceName}
+						onChange={(e) => setNewWorkspaceName(e.target.value)}
+						onKeyDown={(e) => {
+							if (e.key === "Escape") {
+								setIsCreateOpen(false);
+								setNewWorkspaceName("");
+							}
+						}}
+						placeholder={t.newWorkspacePlaceholder}
+						className="flex-1 min-h-[44px] lg:min-h-0 px-2.5 py-1.5 text-xs rounded-lg bg-muted/60 border border-input focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan text-foreground"
+					/>
+					<button
+						type="submit"
+						disabled={creatingWorkspace || !newWorkspaceName.trim()}
+						aria-label={t.createWorkspaceLabel}
+						className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 px-2.5 py-1.5 rounded-lg bg-accent-cyan hover:bg-cyan-400 text-zinc-950 disabled:opacity-50 flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+					>
+						{creatingWorkspace ? (
+							<Loader2
+								className="w-3.5 h-3.5 animate-spin"
+								aria-hidden="true"
+							/>
+						) : (
+							<Plus className="w-3.5 h-3.5" aria-hidden="true" />
+						)}
+					</button>
+				</form>
+			)}
+
+			{visibleWorkspaces.length > 0 && (
 				<div className="flex flex-col gap-1.5">
-					{workspaces.map((ws) => {
+					{visibleWorkspaces.map((ws) => {
 						const active = selectedWorkspaceId === ws.id;
 						const expanded = expandedWorkspaceId === ws.id;
 						const atCap = ws.video_ids.length >= MAX_WORKSPACE_VIDEOS;
@@ -361,7 +461,6 @@ export function WorkspaceManagerSection({
 								<button
 									type="button"
 									onClick={() => setWorkspaceToDelete(null)}
-									disabled={isDeleting}
 									className="flex-1 min-h-[44px] lg:min-h-0 py-2 text-sm rounded-lg font-semibold border border-border bg-muted/50 text-foreground hover:bg-muted transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 								>
 									{t.cancelBtn}
@@ -369,15 +468,8 @@ export function WorkspaceManagerSection({
 								<button
 									type="button"
 									onClick={confirmDeleteWorkspace}
-									disabled={isDeleting}
-									className="flex-1 min-h-[44px] lg:min-h-0 py-2 text-sm rounded-lg font-semibold bg-rose-600 hover:bg-rose-700 text-white transition flex items-center justify-center gap-1.5 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+									className="flex-1 min-h-[44px] lg:min-h-0 py-2 text-sm rounded-lg font-semibold bg-rose-600 hover:bg-rose-700 text-white transition flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
 								>
-									{isDeleting && (
-										<Loader2
-											className="w-4 h-4 animate-spin"
-											aria-hidden="true"
-										/>
-									)}
 									<span>{t.deleteBtn}</span>
 								</button>
 							</div>

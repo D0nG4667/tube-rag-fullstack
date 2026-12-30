@@ -1,8 +1,12 @@
+import json
 import sys
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.responses import StreamingResponse
 from google import genai
 from google.genai import types
 from supabase import Client as SupabaseClient
@@ -28,6 +32,29 @@ from app.services.transcription import get_embedding
 
 router = APIRouter()
 
+MOCK_RAG_ANSWER = (
+    "This is a mock RAG answer grounded on the video transcript. "
+    "For more detail, see [Transcript @ 00:02](cite:transcript:2)."
+)
+
+DEMO_RAG_ANSWER = (
+    "You are currently interacting with the TubeRAG interactive demo workspace. "
+    "To ask live questions and generate real-time citations, please select a fully "
+    "indexed video from the control drawer on the left, or ingest a new YouTube video. "
+    "Citing: [Demo Transcript @ 00:02](cite:transcript:2)."
+)
+
+
+@dataclass(slots=True)
+class _PreparedRagContext:
+    """Validated retrieval context shared by buffered and streaming chat endpoints."""
+
+    sources: list[SourceChunkResponse]
+    research_queries: list[str] = field(default_factory=list)
+    prompt: str | None = None
+    system_instruction: str | None = None
+    static_response: str | None = None
+
 
 def is_valid_uuid(val: str) -> bool:
     try:
@@ -37,18 +64,27 @@ def is_valid_uuid(val: str) -> bool:
         return False
 
 
+def _is_mock_mode(settings: Settings, api_key: str | None) -> bool:
+    effective_key = api_key or settings.GEMINI_API_KEY
+    return (
+        "pytest" in sys.modules
+        or not effective_key
+        or effective_key == "your-gemini-api-key"
+    )
+
+
+def _format_sse_event(event: str, payload: dict[str, object]) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
 def generate_hyde_paragraph(
     query: str, settings: Settings, api_key: str | None = None
 ) -> str:
     """Generate a hypothetical document (HyDE) to improve vector retrieval accuracy."""
-    effective_key = api_key or settings.GEMINI_API_KEY
-    if (
-        "pytest" in sys.modules
-        or not effective_key
-        or effective_key == "your-gemini-api-key"
-    ):
+    if _is_mock_mode(settings, api_key):
         return f"Mock HyDE paragraph for: {query}"
 
+    effective_key = api_key or settings.GEMINI_API_KEY
     client = genai.Client(api_key=effective_key)
     res = client.models.generate_content(
         model="gemini-2.5-flash",
@@ -62,14 +98,10 @@ def plan_research_queries(
     query: str, settings: Settings, api_key: str | None = None
 ) -> list[str]:
     """Decompose a cross-video synthesis query into 2-4 focused retrieval vectors."""
-    effective_key = api_key or settings.GEMINI_API_KEY
-    if (
-        "pytest" in sys.modules
-        or not effective_key
-        or effective_key == "your-gemini-api-key"
-    ):
+    if _is_mock_mode(settings, api_key):
         return [query, f"Key trade-offs and conflicts regarding: {query}"]
 
+    effective_key = api_key or settings.GEMINI_API_KEY
     client = genai.Client(api_key=effective_key)
     res = client.models.generate_content(
         model="gemini-2.5-flash",
@@ -92,14 +124,10 @@ def generate_rag_response(
     api_key: str | None = None,
 ) -> str:
     """Generate a final grounded RAG answer based on retrieved contexts."""
-    effective_key = api_key or settings.GEMINI_API_KEY
-    if (
-        "pytest" in sys.modules
-        or not effective_key
-        or effective_key == "your-gemini-api-key"
-    ):
-        return "This is a mock RAG answer grounded on the video transcript. For more detail, see [Transcript @ 00:02](cite:transcript:2)."
+    if _is_mock_mode(settings, api_key):
+        return MOCK_RAG_ANSWER
 
+    effective_key = api_key or settings.GEMINI_API_KEY
     client = genai.Client(api_key=effective_key)
     response = client.models.generate_content(
         model="gemini-2.5-flash",
@@ -107,6 +135,33 @@ def generate_rag_response(
         config=types.GenerateContentConfig(system_instruction=system_instruction),
     )
     return response.text or ""
+
+
+def stream_rag_response(
+    prompt: str,
+    system_instruction: str,
+    settings: Settings,
+    api_key: str | None = None,
+) -> Iterator[str]:
+    """Stream grounded RAG text chunks via the Google GenAI Python SDK."""
+    if _is_mock_mode(settings, api_key):
+        words = MOCK_RAG_ANSWER.split(" ")
+        chunk_size = 4
+        for idx in range(0, len(words), chunk_size):
+            piece = " ".join(words[idx : idx + chunk_size])
+            suffix = " " if idx + chunk_size < len(words) else ""
+            yield f"{piece}{suffix}"
+        return
+
+    effective_key = api_key or settings.GEMINI_API_KEY
+    client = genai.Client(api_key=effective_key)
+    for chunk in client.models.generate_content_stream(
+        model="gemini-2.5-flash",
+        contents=[prompt],
+        config=types.GenerateContentConfig(system_instruction=system_instruction),
+    ):
+        if chunk.text:
+            yield chunk.text
 
 
 def _resolve_workspace_video_ids(req: ChatRequest, db: SupabaseClient) -> list[str]:
@@ -141,12 +196,12 @@ def _resolve_workspace_video_ids(req: ChatRequest, db: SupabaseClient) -> list[s
     return raw_ids
 
 
-def _run_workspace_rag(
+def _prepare_workspace_rag(
     req: ChatRequest,
     db: SupabaseClient,
     settings: Settings,
     x_gemini_api_key: str | None,
-) -> ChatResponse:
+) -> _PreparedRagContext:
     target_video_ids = _resolve_workspace_video_ids(req, db)
 
     try:
@@ -189,7 +244,6 @@ def _run_workspace_rag(
             status_code=500, detail=f"Workspace retrieval error: {exc!s}"
         ) from exc
 
-    # Merge and deduplicate by chunk_id, keeping highest combined_score
     merged: dict[str, dict] = {}
     for batch in batches:
         for chunk in batch:
@@ -206,13 +260,13 @@ def _run_workspace_rag(
     )[:12]
 
     if not ranked_chunks:
-        return ChatResponse(
-            response=(
+        return _PreparedRagContext(
+            sources=[],
+            research_queries=research_queries,
+            static_response=(
                 "I couldn't find any indexed transcripts or slide frames matching your "
                 "query across the selected workspace videos."
             ),
-            sources=[],
-            research_queries=research_queries,
         )
 
     formatted_context = format_workspace_chunks_for_prompt(ranked_chunks)
@@ -221,68 +275,28 @@ def _run_workspace_rag(
         research_queries="\n".join(f"- {q}" for q in research_queries),
         query=req.message,
     )
-
-    try:
-        response_text = generate_rag_response(
-            prompt=rag_prompt,
-            system_instruction=WORKSPACE_RAG_SYSTEM_INSTRUCTION,
-            settings=settings,
-            api_key=x_gemini_api_key,
-        )
-    except Exception as exc:
-        if is_gemini_quota_error(exc):
-            raise HTTPException(
-                status_code=429, detail="GEMINI_API_KEY_REQUIRED"
-            ) from exc
-        raise HTTPException(
-            status_code=500, detail=f"LLM generation error: {exc!s}"
-        ) from exc
-
-    return ChatResponse(
-        response=response_text,
+    return _PreparedRagContext(
         sources=[SourceChunkResponse.model_validate(c) for c in ranked_chunks],
         research_queries=research_queries,
+        prompt=rag_prompt,
+        system_instruction=WORKSPACE_RAG_SYSTEM_INSTRUCTION,
     )
 
 
-@router.post("/api/v1/chat/query", response_model=ChatResponse)
-def run_chat_rag(
+def _prepare_single_video_rag(
     req: ChatRequest,
-    x_gemini_api_key: str | None = Header(None),
-    db: SupabaseClient | None = Depends(get_supabase),
-    settings: Settings = Depends(get_settings),
-):
-    if db is None:
-        raise HTTPException(status_code=500, detail="Database client is not configured")
-
-    is_multi_video = bool(
-        req.workspace_id or (req.video_ids and len(req.video_ids) > 0)
-    )
-
-    # Enforce Gemini API key for real queries (avoiding silent mock fallback in production)
-    effective_key = x_gemini_api_key or settings.GEMINI_API_KEY
-    if is_multi_video:
-        if "pytest" not in sys.modules and (
-            not effective_key or effective_key == "your-gemini-api-key"
-        ):
-            raise HTTPException(status_code=429, detail="GEMINI_API_KEY_REQUIRED")
-        return _run_workspace_rag(req, db, settings, x_gemini_api_key)
-
+    db: SupabaseClient,
+    settings: Settings,
+    x_gemini_api_key: str | None,
+) -> _PreparedRagContext:
     if not req.video_id:
         raise HTTPException(
             status_code=400,
             detail="Provide video_id, workspace_id, or video_ids.",
         )
 
-    # If the video ID is not a valid UUID (e.g. mock-id-1), return a clean demo response
     if not is_valid_uuid(req.video_id):
-        return ChatResponse(
-            response=(
-                "You are currently interacting with the TubeRAG interactive demo workspace. "
-                "To ask live questions and generate real-time citations, please select a fully "
-                "indexed video from the control drawer on the left, or ingest a new YouTube video. "
-                "Citing: [Demo Transcript @ 00:02](cite:transcript:2)."
-            ),
+        return _PreparedRagContext(
             sources=[
                 SourceChunkResponse(
                     chunk_id="00000000-0000-0000-0000-000000000000",
@@ -298,8 +312,10 @@ def run_chat_rag(
                     combined_score=1.0,
                 )
             ],
+            static_response=DEMO_RAG_ANSWER,
         )
 
+    effective_key = x_gemini_api_key or settings.GEMINI_API_KEY
     if "pytest" not in sys.modules and (
         not effective_key or effective_key == "your-gemini-api-key"
     ):
@@ -330,24 +346,69 @@ def run_chat_rag(
     ).execute()
 
     if not res.data:
-        return ChatResponse(
-            response=(
+        return _PreparedRagContext(
+            sources=[],
+            static_response=(
                 "I couldn't find any indexed transcripts or slide frames matching your query "
                 "in this video. Please make sure the video has finished indexing successfully, "
                 "or try asking something else!"
             ),
-            sources=[],
         )
 
     formatted_context = format_chunks_for_prompt(res.data)
     rag_prompt = RAG_USER_TEMPLATE.format(
         formatted_context=formatted_context, query=req.message
     )
+    return _PreparedRagContext(
+        sources=[SourceChunkResponse.model_validate(c) for c in res.data],
+        prompt=rag_prompt,
+        system_instruction=RAG_SYSTEM_INSTRUCTION,
+    )
+
+
+def _prepare_chat_context(
+    req: ChatRequest,
+    db: SupabaseClient | None,
+    settings: Settings,
+    x_gemini_api_key: str | None,
+) -> _PreparedRagContext:
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database client is not configured")
+
+    is_multi_video = bool(
+        req.workspace_id or (req.video_ids and len(req.video_ids) > 0)
+    )
+    if is_multi_video:
+        effective_key = x_gemini_api_key or settings.GEMINI_API_KEY
+        if "pytest" not in sys.modules and (
+            not effective_key or effective_key == "your-gemini-api-key"
+        ):
+            raise HTTPException(status_code=429, detail="GEMINI_API_KEY_REQUIRED")
+        return _prepare_workspace_rag(req, db, settings, x_gemini_api_key)
+
+    return _prepare_single_video_rag(req, db, settings, x_gemini_api_key)
+
+
+@router.post("/api/v1/chat/query", response_model=ChatResponse)
+def run_chat_rag(
+    req: ChatRequest,
+    x_gemini_api_key: str | None = Header(None),
+    db: SupabaseClient | None = Depends(get_supabase),
+    settings: Settings = Depends(get_settings),
+) -> ChatResponse:
+    ctx = _prepare_chat_context(req, db, settings, x_gemini_api_key)
+
+    if ctx.static_response is not None:
+        return ChatResponse(
+            response=ctx.static_response,
+            sources=ctx.sources,
+            research_queries=ctx.research_queries,
+        )
 
     try:
         response_text = generate_rag_response(
-            prompt=rag_prompt,
-            system_instruction=RAG_SYSTEM_INSTRUCTION,
+            prompt=ctx.prompt or "",
+            system_instruction=ctx.system_instruction or "",
             settings=settings,
             api_key=x_gemini_api_key,
         )
@@ -362,5 +423,63 @@ def run_chat_rag(
 
     return ChatResponse(
         response=response_text,
-        sources=[SourceChunkResponse.model_validate(c) for c in res.data],
+        sources=ctx.sources,
+        research_queries=ctx.research_queries,
+    )
+
+
+@router.post("/api/v1/chat/stream")
+def stream_chat_rag(
+    req: ChatRequest,
+    x_gemini_api_key: str | None = Header(None),
+    db: SupabaseClient | None = Depends(get_supabase),
+    settings: Settings = Depends(get_settings),
+) -> StreamingResponse:
+    """Stream grounded RAG answers over Server-Sent Events (sources -> delta* -> done)."""
+    ctx = _prepare_chat_context(req, db, settings, x_gemini_api_key)
+
+    def event_stream() -> Iterator[str]:
+        yield _format_sse_event(
+            "sources",
+            {
+                "sources": [source.model_dump() for source in ctx.sources],
+                "research_queries": ctx.research_queries,
+            },
+        )
+
+        if ctx.static_response is not None:
+            yield _format_sse_event("delta", {"text": ctx.static_response})
+            yield _format_sse_event("done", {"response": ctx.static_response})
+            return
+
+        parts: list[str] = []
+        try:
+            for chunk in stream_rag_response(
+                prompt=ctx.prompt or "",
+                system_instruction=ctx.system_instruction or "",
+                settings=settings,
+                api_key=x_gemini_api_key,
+            ):
+                parts.append(chunk)
+                yield _format_sse_event("delta", {"text": chunk})
+            yield _format_sse_event("done", {"response": "".join(parts)})
+        except Exception as exc:
+            if is_gemini_quota_error(exc):
+                yield _format_sse_event(
+                    "error",
+                    {"code": 429, "detail": "GEMINI_API_KEY_REQUIRED"},
+                )
+            else:
+                yield _format_sse_event(
+                    "error",
+                    {"code": 500, "detail": f"LLM generation error: {exc!s}"},
+                )
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )

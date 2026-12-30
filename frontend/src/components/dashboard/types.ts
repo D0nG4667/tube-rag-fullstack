@@ -12,10 +12,27 @@ export interface WorkspaceItem {
 	created_at?: string | null;
 }
 
+export interface ToastAction {
+	label: string;
+	onClick: () => void;
+}
+
+export interface ToastOptions {
+	action?: ToastAction;
+	durationMs?: number;
+}
+
 export interface ToastMessage {
 	text: string;
 	type: "success" | "error" | "info";
+	action?: ToastAction;
 }
+
+export type ShowToastFn = (
+	msg: string,
+	type?: ToastMessage["type"],
+	options?: ToastOptions,
+) => void;
 
 export const CATALOG_VIDEOS: VideoNode[] = [
 	{

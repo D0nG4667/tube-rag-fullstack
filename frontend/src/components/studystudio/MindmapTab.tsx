@@ -3,12 +3,14 @@ import {
 	Brain,
 	Download,
 	Folder,
+	Maximize2,
 	Network,
 	RefreshCw,
 	Tag,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { MindmapSvg } from "./MindmapSvg";
 import type { MindmapData } from "./types";
 import { formatTime } from "./types";
 
@@ -23,6 +25,7 @@ export interface MindmapTabProps {
 	regenerateLabel: string;
 	retryLabel: string;
 	fullscreenLabel: string;
+	previewLabel?: string;
 	seekToLabel: string;
 	onGenerate: () => void;
 	onDownloadSvg: () => void;
@@ -41,6 +44,7 @@ export function MindmapTab({
 	regenerateLabel,
 	retryLabel,
 	fullscreenLabel,
+	previewLabel = "Open interactive fullscreen mindmap",
 	seekToLabel,
 	onGenerate,
 	onDownloadSvg,
@@ -146,6 +150,24 @@ export function MindmapTab({
 								</button>
 							</div>
 						</div>
+
+						{/* Inline visual SVG preview */}
+						<button
+							type="button"
+							onClick={onOpenFullscreen}
+							aria-label={previewLabel}
+							className="-ms-6 group relative w-[calc(100%+1.5rem)] rounded-xl overflow-hidden border border-border bg-zinc-950 hover:border-cyan-500/50 transition shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+						>
+							<MindmapSvg
+								data={mindmap}
+								idPrefix="inline-preview"
+								className="w-full h-auto block pointer-events-none"
+							/>
+							<span className="absolute bottom-2 end-2 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-950/85 border border-zinc-700/80 text-[11px] font-semibold text-cyan-300 group-hover:bg-cyan-500 group-hover:text-zinc-950 group-hover:border-cyan-400 transition">
+								<Maximize2 className="w-3 h-3" aria-hidden="true" />
+								<span>{fullscreenLabel}</span>
+							</span>
+						</button>
 
 						<div
 							aria-hidden="true"
