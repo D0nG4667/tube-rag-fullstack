@@ -31,13 +31,19 @@ if (files.length === 0) {
 	process.exit(1);
 }
 
+const nodeMajor = Number(process.versions.node.split(".")[0]);
+const isolationFlag =
+	nodeMajor >= 23
+		? "--test-isolation=none"
+		: "--experimental-test-isolation=none";
+
 const result = spawnSync(
 	process.execPath,
 	[
 		"--import",
 		registerUrl,
 		"--test",
-		"--test-isolation=none",
+		isolationFlag,
 		"--test-reporter=spec",
 		...files,
 	],
