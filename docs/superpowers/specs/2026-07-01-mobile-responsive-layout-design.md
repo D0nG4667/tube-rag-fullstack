@@ -29,18 +29,20 @@ Provide a premium, responsive mobile layout for the TubeRAG Workspace Console, r
 
 ### Mobile Workspace Tab Switcher & Unified Icons
 * **Target File:** [DashboardClient.tsx](../../../frontend/src/components/DashboardClient.tsx)
-* **Description:** Replace the vertical stacking of Video Player, Chat, and StudyStudio on mobile with a clean, glassmorphic tab switcher using the **shadcn/ui Tabs component** and Lucide vector icons for a consistent visual style.
+* **Description:** Replace the vertical stacking of Video Player, Chat, and StudyStudio on mobile with a clean, glassmorphic **thumb-zone bottom navigation bar** using the **shadcn/ui Tabs component** and Lucide vector icons, with a single vertical scroll container per tab (no nested scroll traps).
 * **Icon updates:**
-  * Import `Tv` and `Brain` icons from `lucide-react` to replace the emojis in the top tab row.
+  * Import `Tv` and `Brain` icons from `lucide-react` to replace the emojis in the tab bar.
 * **Structure:**
   * Render `<Tabs defaultValue="workspace" className="flex-grow flex flex-col min-h-0 w-full">`.
-  * Render a sticky `<TabsList className="grid w-full grid-cols-2 bg-zinc-900/30 border border-zinc-800/40 backdrop-blur-md rounded-lg">` at the top of the mobile viewport.
-  * **Tab 1: Play & Chat** (`value="workspace"`)
-    * Renders the VideoPlayer container and ChatPanel container.
-    * Uses `<Tv className="w-4 h-4 text-cyan-400" />` next to text.
-  * **Tab 2: StudyStudio** (`value="studystudio"`)
-    * Renders the StudyStudio component container.
-    * Uses `<Brain className="w-4 h-4 text-cyan-400" />` next to text.
+  * Content area renders first (`flex-1 min-h-0 relative`):
+    * **Tab 1: Play & Chat** (`value="workspace"`): `overflow-hidden flex flex-col gap-2.5` with a fixed/collapsible `VideoPlayer` card on top (`min-h-[44px] min-w-[44px]` toggle) and `ChatPanel` (`flex-1 min-h-0`) as the sole vertical scroller.
+    * **Tab 2: StudyStudio** (`value="studystudio"`): `overflow-hidden flex flex-col` wrapping `StudyStudio` as the sole vertical scroller.
+  * Docked bottom `<TabsList>` renders second (`mt-2 shrink-0 safe-area-bottom grid w-full grid-cols-2 h-auto p-1`) with `min-h-[48px]` touch targets on each `<TabsTrigger>`.
+  * Toast notifications are offset to `bottom-20 lg:bottom-6` so they never overlap the mobile tab bar.
+
+### Touch Target Floor & Accessibility
+* All interactive mobile controls meet the `>=44px` minimum touch target size (`min-h-[44px]`, `min-w-[44px]`), including drawer actions, workspace membership/delete buttons, StudyStudio sub-tabs, Regenerate/Retry/Export controls, BYOK dialog close/reveal controls, and video collapse toggle.
+* Slide citation previews expose an explicit tap/click **Preview Slide** button (`aria-expanded`) with `Escape` dismissal so touch and keyboard users are never blocked by hover-only interactions.
 
 ### StudyStudio Tabs Mobile Scroll & Alignment Fix
 * **Target File:** [StudyStudio.tsx](../../../frontend/src/components/StudyStudio.tsx)

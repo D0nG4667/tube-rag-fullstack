@@ -3,8 +3,8 @@ import {
 	Brain,
 	Download,
 	Folder,
-	Loader2,
 	Network,
+	RefreshCw,
 	Tag,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import type { MindmapData } from "./types";
 import { formatTime } from "./types";
 
-interface MindmapTabProps {
+export interface MindmapTabProps {
 	mindmap: MindmapData | null;
 	loading: boolean;
 	error: string | null;
@@ -20,6 +20,8 @@ interface MindmapTabProps {
 	tabLabel: string;
 	emptyLabel: string;
 	generateLabel: string;
+	regenerateLabel: string;
+	retryLabel: string;
 	fullscreenLabel: string;
 	seekToLabel: string;
 	onGenerate: () => void;
@@ -36,6 +38,8 @@ export function MindmapTab({
 	tabLabel,
 	emptyLabel,
 	generateLabel,
+	regenerateLabel,
+	retryLabel,
 	fullscreenLabel,
 	seekToLabel,
 	onGenerate,
@@ -46,6 +50,29 @@ export function MindmapTab({
 	return (
 		<ScrollArea className="flex-grow min-h-0">
 			<div className="p-4 flex flex-col gap-4">
+				{error && !loading && (
+					<div
+						role="alert"
+						className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-medium flex flex-col gap-2.5 text-start"
+					>
+						<div className="flex items-start gap-2">
+							<AlertTriangle
+								className="w-4 h-4 shrink-0 mt-0.5"
+								aria-hidden="true"
+							/>
+							<span>{error}</span>
+						</div>
+						<button
+							type="button"
+							onClick={onGenerate}
+							className="self-start min-h-[44px] lg:min-h-[34px] px-3 py-1.5 rounded-lg bg-accent-cyan hover:bg-cyan-400 text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+						>
+							<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+							<span>{retryLabel}</span>
+						</button>
+					</div>
+				)}
+
 				{!mindmap && !loading && (
 					<div className="flex-1 flex flex-col items-center justify-center text-center p-6 border border-dashed border-border rounded-xl bg-muted/30">
 						<Network
@@ -55,18 +82,6 @@ export function MindmapTab({
 						<span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider mb-3">
 							{emptyLabel}
 						</span>
-						{error && (
-							<div
-								role="alert"
-								className="p-3 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-medium mb-4 flex items-start gap-2 max-w-sm text-start"
-							>
-								<AlertTriangle
-									className="w-4 h-4 shrink-0 mt-0.5"
-									aria-hidden="true"
-								/>
-								<span>{error}</span>
-							</div>
-						)}
 						<button
 							type="button"
 							onClick={onGenerate}
@@ -78,12 +93,16 @@ export function MindmapTab({
 				)}
 
 				{loading && (
-					<div className="flex-1 flex flex-col items-center justify-center gap-2 py-12">
-						<Loader2
-							className="w-6 h-6 text-accent-cyan animate-spin"
-							aria-hidden="true"
-						/>
-						<span className="text-xs text-muted-foreground font-medium">
+					<div
+						aria-busy="true"
+						className="flex flex-col gap-3 ps-4 animate-pulse"
+					>
+						<div className="h-10 w-3/4 rounded-xl bg-cyan-500/15 border border-cyan-500/20" />
+						<div className="ms-4 h-9 w-2/3 rounded-lg bg-muted/70" />
+						<div className="ms-8 h-11 w-4/5 rounded-lg bg-muted/50" />
+						<div className="ms-8 h-11 w-3/4 rounded-lg bg-muted/50" />
+						<div className="ms-4 h-9 w-1/2 rounded-lg bg-muted/70" />
+						<span className="text-xs text-muted-foreground font-medium pt-1">
 							{isRtl
 								? "جاري رسم خريطة المفاهيم..."
 								: "Mapping clusters and timestamp paths..."}
@@ -93,16 +112,26 @@ export function MindmapTab({
 
 				{mindmap && !loading && (
 					<div className="flex-grow flex flex-col gap-4 min-h-0 relative animate-fade-in ps-6">
-						<div className="flex items-center justify-between gap-2 border-b border-border pb-2 shrink-0">
+						<div className="flex items-center justify-between gap-2 border-b border-border pb-2 shrink-0 flex-wrap">
 							<span className="text-xs text-muted-foreground uppercase tracking-widest font-semibold">
 								{tabLabel}
 							</span>
-							<div className="flex items-center gap-1.5">
+							<div className="flex items-center gap-1.5 flex-wrap">
+								<button
+									type="button"
+									onClick={onGenerate}
+									aria-label={regenerateLabel}
+									title={regenerateLabel}
+									className="min-h-[44px] lg:min-h-[34px] px-2.5 py-1 rounded-lg border border-border bg-muted/50 hover:bg-muted text-foreground text-xs font-semibold transition flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+								>
+									<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+									<span className="hidden sm:inline">{regenerateLabel}</span>
+								</button>
 								<button
 									type="button"
 									onClick={onDownloadSvg}
 									aria-label="Download SVG Map"
-									className="min-h-[36px] px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 text-xs font-semibold transition flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+									className="min-h-[44px] lg:min-h-[34px] px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 text-xs font-semibold transition flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 								>
 									<Download className="w-3.5 h-3.5" aria-hidden="true" />
 									SVG
@@ -110,7 +139,7 @@ export function MindmapTab({
 								<button
 									type="button"
 									onClick={onOpenFullscreen}
-									className="min-h-[36px] px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 text-xs font-semibold transition flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+									className="min-h-[44px] lg:min-h-[34px] px-2.5 py-1 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 text-xs font-semibold transition flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 								>
 									<Network className="w-3.5 h-3.5" aria-hidden="true" />
 									<span>{fullscreenLabel}</span>

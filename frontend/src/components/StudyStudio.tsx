@@ -1,10 +1,12 @@
 "use client";
 
 import {
+	AlertTriangle,
 	BookOpen,
 	Check,
 	ChevronLeft,
 	ChevronRight,
+	Clock,
 	Copy,
 	Download,
 	Lightbulb,
@@ -17,9 +19,10 @@ import {
 	Twitter,
 	X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type Locale, translations } from "@/lib/translations";
+import { getVideoPipelineStage } from "@/lib/videoStatus";
 import {
 	buildShareSummary,
 	downloadAudioUrl,
@@ -32,6 +35,10 @@ import { MindmapTab } from "./studystudio/MindmapTab";
 import { NotesTab } from "./studystudio/NotesTab";
 import { OutlineTab } from "./studystudio/OutlineTab";
 import { PodcastTab } from "./studystudio/PodcastTab";
+import {
+	computeTurnTimings,
+	findActiveTurnIndex,
+} from "./studystudio/podcastTiming";
 import type {
 	DialogueTurn,
 	MindmapData,
@@ -42,6 +49,7 @@ import type {
 export function StudyStudio({
 	videoId,
 	videoTitle,
+	videoStatus,
 	onSeek,
 	geminiApiKey,
 	isOpen,
@@ -54,9 +62,15 @@ export function StudyStudio({
 	const isRtl = locale === "ar";
 	const [activeTab, setActiveTab] = useState<StudyStudioTab>("outline");
 
+	const pipelineStage = videoStatus ? getVideoPipelineStage(videoStatus) : null;
+	const isVideoBlocked = Boolean(
+		videoId && pipelineStage && !pipelineStage.isReady,
+	);
+
 	// Outline State
 	const [outline, setOutline] = useState("");
 	const [loadingOutline, setLoadingOutline] = useState(false);
+	const [outlineError, setOutlineError] = useState<string | null>(null);
 
 	// Podcast State
 	const [podcastScript, setPodcastScript] = useState<DialogueTurn[]>([]);
@@ -81,10 +95,22 @@ export function StudyStudio({
 	// Notes & Mindmap State
 	const [notes, setNotes] = useState("");
 	const [loadingNotes, setLoadingNotes] = useState(false);
+	const [notesError, setNotesError] = useState<string | null>(null);
 	const [mindmap, setMindmap] = useState<MindmapData | null>(null);
 	const [loadingMindmap, setLoadingMindmap] = useState(false);
 	const [mindmapError, setMindmapError] = useState<string | null>(null);
 	const [isFullscreenMindmap, setIsFullscreenMindmap] = useState(false);
+
+	const turnTimings = useMemo(
+		() => computeTurnTimings(podcastScript, duration),
+		[podcastScript, duration],
+	);
+
+	const effectiveTurnIndex = isUsingSpeechFallback
+		? currentPodcastIndex
+		: podcastAudioUrl && duration > 0 && (isPlayingPodcast || currentTime > 0)
+			? findActiveTurnIndex(turnTimings, currentTime)
+			: currentPodcastIndex;
 
 	// Share menu & print state
 	const [isShareOpen, setIsShareOpen] = useState(false);
@@ -125,6 +151,7 @@ export function StudyStudio({
 		replacePodcastAudioUrl(null);
 		setOutline("");
 		setLoadingOutline(false);
+		setOutlineError(null);
 		setPodcastScript([]);
 		setLoadingPodcast(false);
 		setLoadingAudio(false);
@@ -134,6 +161,7 @@ export function StudyStudio({
 		setDuration(0);
 		setNotes("");
 		setLoadingNotes(false);
+		setNotesError(null);
 		setMindmap(null);
 		setLoadingMindmap(false);
 		setMindmapError(null);
@@ -212,8 +240,9 @@ export function StudyStudio({
 	});
 
 	const generateOutline = async () => {
-		if (!videoId) return;
+		if (!videoId || isVideoBlocked) return;
 		setLoadingOutline(true);
+		setOutlineError(null);
 		try {
 			const res = await fetch(
 				`${process.env.NEXT_PUBLIC_API_URL}/api/v1/notebook/outline`,
@@ -230,19 +259,16 @@ export function StudyStudio({
 			const data = (await res.json()) as { outline: string };
 			setOutline(data.outline);
 		} catch {
-			setOutline(
-				isRtl
-					? "فشل في إنشاء المخطط التفصيلي للعرض."
-					: "Failed to generate presentation outline.",
-			);
+			setOutlineError(t.outlineErrorMsg);
 		} finally {
 			setLoadingOutline(false);
 		}
 	};
 
 	const generateNotes = async () => {
-		if (!videoId) return;
+		if (!videoId || isVideoBlocked) return;
 		setLoadingNotes(true);
+		setNotesError(null);
 		try {
 			const res = await fetch(
 				`${process.env.NEXT_PUBLIC_API_URL}/api/v1/notebook/notes`,
@@ -259,18 +285,14 @@ export function StudyStudio({
 			const data = (await res.json()) as { notes: string };
 			setNotes(data.notes);
 		} catch {
-			setNotes(
-				isRtl
-					? "فشل في إنشاء الملاحظات الدراسية."
-					: "Failed to generate study notes.",
-			);
+			setNotesError(t.notesErrorMsg);
 		} finally {
 			setLoadingNotes(false);
 		}
 	};
 
 	const generatePodcastScript = async () => {
-		if (!videoId) return;
+		if (!videoId || isVideoBlocked) return;
 		setLoadingPodcast(true);
 		setAudioError(null);
 		setPodcastScriptError(null);
@@ -303,7 +325,7 @@ export function StudyStudio({
 	};
 
 	// Browser SpeechSynthesis fallback when Gemini TTS audio is unavailable
-	const playWithSpeechFallback = () => {
+	const playWithSpeechFallback = (startIndex = 0) => {
 		if (
 			typeof window === "undefined" ||
 			!("speechSynthesis" in window) ||
@@ -345,8 +367,21 @@ export function StudyStudio({
 			speechUtteranceRef.current = utterance;
 			window.speechSynthesis.speak(utterance);
 		};
-		speakTurn(0);
+		speakTurn(Math.max(0, Math.min(startIndex, podcastScript.length - 1)));
 		return true;
+	};
+
+	const handleSelectPodcastTurn = (index: number) => {
+		if (podcastAudioUrl && audioRef.current && turnTimings[index]) {
+			const targetTime = turnTimings[index].startTime;
+			audioRef.current.currentTime = targetTime;
+			setCurrentTime(targetTime);
+			setCurrentPodcastIndex(index);
+			audioRef.current.play().catch(() => {});
+			setIsPlayingPodcast(true);
+			return;
+		}
+		playWithSpeechFallback(index);
 	};
 
 	const generatePodcastAudio = async () => {
@@ -431,7 +466,7 @@ export function StudyStudio({
 	};
 
 	const generateMindmap = async () => {
-		if (!videoId) return;
+		if (!videoId || isVideoBlocked) return;
 		setLoadingMindmap(true);
 		setMindmapError(null);
 		try {
@@ -515,14 +550,21 @@ export function StudyStudio({
 			>
 				{/* Header */}
 				<div className="p-4 border-b border-border flex items-center justify-between gap-2">
-					<div className="flex items-center gap-2 min-w-0">
-						<BookOpen
-							className="w-5 h-5 text-accent-cyan shrink-0"
-							aria-hidden="true"
-						/>
-						<span className="font-semibold text-gradient text-sm uppercase tracking-wider truncate">
-							{t.studyStudio}
-						</span>
+					<div className="flex flex-col gap-0.5 min-w-0">
+						<div className="flex items-center gap-2 min-w-0">
+							<BookOpen
+								className="w-5 h-5 text-accent-cyan shrink-0"
+								aria-hidden="true"
+							/>
+							<span className="font-semibold text-gradient text-sm uppercase tracking-wider truncate">
+								{t.studyStudio}
+							</span>
+						</div>
+						{videoTitle && (
+							<span className="text-[11px] text-muted-foreground truncate ps-7">
+								{t.scopeSingleVideo}: {videoTitle}
+							</span>
+						)}
 					</div>
 
 					<div className="flex items-center gap-2">
@@ -793,28 +835,28 @@ export function StudyStudio({
 					<TabsList className="w-full flex justify-start overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] border-b border-border p-1 bg-muted/30 gap-1 shrink-0 rounded-none">
 						<TabsTrigger
 							value="outline"
-							className="flex-1 shrink-0 min-w-[110px] md:min-w-0 min-h-[40px] lg:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 data-active:bg-cyan-500/10 data-active:text-cyan-700 dark:data-active:text-cyan-400 data-active:border-cyan-500/30"
+							className="flex-1 shrink-0 min-w-[110px] md:min-w-0 min-h-[44px] lg:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 data-active:bg-cyan-500/10 data-active:text-cyan-700 dark:data-active:text-cyan-400 data-active:border-cyan-500/30"
 						>
 							<BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
 							{t.outlineTab}
 						</TabsTrigger>
 						<TabsTrigger
 							value="podcast"
-							className="flex-1 shrink-0 min-w-[110px] md:min-w-0 min-h-[40px] lg:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 data-active:bg-cyan-500/10 data-active:text-cyan-700 dark:data-active:text-cyan-400 data-active:border-cyan-500/30"
+							className="flex-1 shrink-0 min-w-[110px] md:min-w-0 min-h-[44px] lg:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 data-active:bg-cyan-500/10 data-active:text-cyan-700 dark:data-active:text-cyan-400 data-active:border-cyan-500/30"
 						>
 							<Radio className="w-3.5 h-3.5" aria-hidden="true" />
 							{t.podcastTab}
 						</TabsTrigger>
 						<TabsTrigger
 							value="mindmap"
-							className="flex-1 shrink-0 min-w-[110px] md:min-w-0 min-h-[40px] lg:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 data-active:bg-cyan-500/10 data-active:text-cyan-700 dark:data-active:text-cyan-400 data-active:border-cyan-500/30"
+							className="flex-1 shrink-0 min-w-[110px] md:min-w-0 min-h-[44px] lg:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 data-active:bg-cyan-500/10 data-active:text-cyan-700 dark:data-active:text-cyan-400 data-active:border-cyan-500/30"
 						>
 							<Network className="w-3.5 h-3.5" aria-hidden="true" />
 							{t.conceptMapTab}
 						</TabsTrigger>
 						<TabsTrigger
 							value="notes"
-							className="flex-1 shrink-0 min-w-[110px] md:min-w-0 min-h-[40px] lg:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 data-active:bg-cyan-500/10 data-active:text-cyan-700 dark:data-active:text-cyan-400 data-active:border-cyan-500/30"
+							className="flex-1 shrink-0 min-w-[110px] md:min-w-0 min-h-[44px] lg:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 data-active:bg-cyan-500/10 data-active:text-cyan-700 dark:data-active:text-cyan-400 data-active:border-cyan-500/30"
 						>
 							<PenTool className="w-3.5 h-3.5" aria-hidden="true" />
 							{t.notesTab}
@@ -822,135 +864,177 @@ export function StudyStudio({
 					</TabsList>
 
 					<div className="flex-1 min-h-0 flex flex-col relative">
-						<TabsContent
-							value="outline"
-							keepMounted
-							className="absolute inset-0 flex flex-col outline-none data-hidden:hidden"
-						>
-							<OutlineTab
-								outline={outline}
-								loading={loadingOutline}
-								isRtl={isRtl}
-								tabLabel={t.outlineTab}
-								emptyLabel={t.noOutline}
-								generateLabel={t.generateOutlineBtn}
-								onGenerate={generateOutline}
-								onSeek={onSeek}
-							/>
-						</TabsContent>
+						{isVideoBlocked && pipelineStage ? (
+							<div
+								role="status"
+								className="m-4 p-5 rounded-xl border border-dashed border-border bg-muted/30 flex flex-col items-center justify-center text-center gap-2.5"
+							>
+								{pipelineStage.isFailed ? (
+									<AlertTriangle
+										className="w-8 h-8 text-rose-500"
+										aria-hidden="true"
+									/>
+								) : (
+									<Clock
+										className="w-8 h-8 text-amber-500"
+										aria-hidden="true"
+									/>
+								)}
+								<span className="text-xs font-bold uppercase tracking-wider text-foreground">
+									{pipelineStage.isFailed
+										? t.videoFailedGateTitle
+										: `${t.videoIndexingGateTitle} — ${t[pipelineStage.labelKey]}`}
+								</span>
+								<p className="text-xs text-muted-foreground leading-relaxed max-w-xs">
+									{pipelineStage.isFailed
+										? t.videoFailedGateDesc
+										: t.videoIndexingGateDesc}
+								</p>
+							</div>
+						) : (
+							<>
+								<TabsContent
+									value="outline"
+									keepMounted
+									className="absolute inset-0 flex flex-col outline-none data-hidden:hidden"
+								>
+									<OutlineTab
+										outline={outline}
+										loading={loadingOutline}
+										error={outlineError}
+										isRtl={isRtl}
+										tabLabel={t.outlineTab}
+										emptyLabel={t.noOutline}
+										generateLabel={t.generateOutlineBtn}
+										regenerateLabel={t.regenerateBtn}
+										retryLabel={t.retryBtn}
+										onGenerate={generateOutline}
+										onSeek={onSeek}
+									/>
+								</TabsContent>
 
-						<TabsContent
-							value="podcast"
-							keepMounted
-							className="absolute inset-0 flex flex-col outline-none data-hidden:hidden"
-						>
-							<PodcastTab
-								script={podcastScript}
-								loadingScript={loadingPodcast}
-								scriptError={podcastScriptError}
-								audioUrl={podcastAudioUrl}
-								loadingAudio={loadingAudio}
-								audioError={audioError}
-								isPlaying={isPlayingPodcast}
-								isUsingSpeechFallback={isUsingSpeechFallback}
-								currentTurnIndex={currentPodcastIndex}
-								isMuted={isMuted}
-								currentTime={currentTime}
-								duration={duration}
-								audioRef={audioRef}
-								isRtl={isRtl}
-								emptyLabel={t.noPodcast}
-								generateLabel={t.generatePodcastBtn}
-								discussionLabel={t.audioOverviewDiscussion}
-								onGenerateScript={generatePodcastScript}
-								onPlayToggle={handlePlayPodcastAudio}
-								onMuteToggle={() => {
-									const next = !isMuted;
-									setIsMuted(next);
-									if (audioRef.current) audioRef.current.muted = next;
-								}}
-								onDownloadAudio={() => {
-									if (podcastAudioUrl) {
-										downloadAudioUrl(podcastAudioUrl, videoId);
-										onShowToast?.(
-											isRtl
-												? "تم تحميل الملف الصوتي!"
-												: "Podcast audio downloaded!",
-											"success",
-										);
-									}
-								}}
-								onSeekAudio={(e) => {
-									const val = Number(e.target.value);
-									setCurrentTime(val);
-									if (audioRef.current) audioRef.current.currentTime = val;
-								}}
-								onAudioStateChange={setIsPlayingPodcast}
-								onAudioEnded={() => {
-									setIsPlayingPodcast(false);
-									setCurrentPodcastIndex(-1);
-									setCurrentTime(0);
-								}}
-								onTimeUpdate={setCurrentTime}
-								onDurationChange={setDuration}
-							/>
-						</TabsContent>
+								<TabsContent
+									value="podcast"
+									keepMounted
+									className="absolute inset-0 flex flex-col outline-none data-hidden:hidden"
+								>
+									<PodcastTab
+										script={podcastScript}
+										loadingScript={loadingPodcast}
+										scriptError={podcastScriptError}
+										audioUrl={podcastAudioUrl}
+										loadingAudio={loadingAudio}
+										audioError={audioError}
+										isPlaying={isPlayingPodcast}
+										isUsingSpeechFallback={isUsingSpeechFallback}
+										currentTurnIndex={effectiveTurnIndex}
+										isMuted={isMuted}
+										currentTime={currentTime}
+										duration={duration}
+										audioRef={audioRef}
+										isRtl={isRtl}
+										emptyLabel={t.noPodcast}
+										generateLabel={t.generatePodcastBtn}
+										regenerateLabel={t.regenerateBtn}
+										retryLabel={t.retryBtn}
+										discussionLabel={t.audioOverviewDiscussion}
+										onGenerateScript={generatePodcastScript}
+										onPlayToggle={handlePlayPodcastAudio}
+										onMuteToggle={() => {
+											const next = !isMuted;
+											setIsMuted(next);
+											if (audioRef.current) audioRef.current.muted = next;
+										}}
+										onDownloadAudio={() => {
+											if (podcastAudioUrl) {
+												downloadAudioUrl(podcastAudioUrl, videoId);
+												onShowToast?.(
+													isRtl
+														? "تم تحميل الملف الصوتي!"
+														: "Podcast audio downloaded!",
+													"success",
+												);
+											}
+										}}
+										onSeekAudio={(e) => {
+											const val = Number(e.target.value);
+											setCurrentTime(val);
+											if (audioRef.current) audioRef.current.currentTime = val;
+										}}
+										onSelectTurn={handleSelectPodcastTurn}
+										onAudioStateChange={setIsPlayingPodcast}
+										onAudioEnded={() => {
+											setIsPlayingPodcast(false);
+											setCurrentPodcastIndex(-1);
+											setCurrentTime(0);
+										}}
+										onTimeUpdate={setCurrentTime}
+										onDurationChange={setDuration}
+									/>
+								</TabsContent>
 
-						<TabsContent
-							value="mindmap"
-							keepMounted
-							className="absolute inset-0 flex flex-col outline-none data-hidden:hidden"
-						>
-							<MindmapTab
-								mindmap={mindmap}
-								loading={loadingMindmap}
-								error={mindmapError}
-								isRtl={isRtl}
-								tabLabel={t.conceptMapTab}
-								emptyLabel={t.noMindmap}
-								generateLabel={t.generateMindmapBtn}
-								fullscreenLabel={t.fullscreenGraph}
-								seekToLabel={t.seekPlaybackTo}
-								onGenerate={generateMindmap}
-								onDownloadSvg={() => {
-									if (downloadMindmapSvgElement(videoId)) {
-										onShowToast?.(
-											isRtl
-												? "تم تحميل خريطة المفاهيم!"
-												: "Mindmap SVG downloaded!",
-											"success",
-										);
-									}
-								}}
-								onOpenFullscreen={() => setIsFullscreenMindmap(true)}
-								onSeek={onSeek}
-							/>
-						</TabsContent>
+								<TabsContent
+									value="mindmap"
+									keepMounted
+									className="absolute inset-0 flex flex-col outline-none data-hidden:hidden"
+								>
+									<MindmapTab
+										mindmap={mindmap}
+										loading={loadingMindmap}
+										error={mindmapError}
+										isRtl={isRtl}
+										tabLabel={t.conceptMapTab}
+										emptyLabel={t.noMindmap}
+										generateLabel={t.generateMindmapBtn}
+										regenerateLabel={t.regenerateBtn}
+										retryLabel={t.retryBtn}
+										fullscreenLabel={t.fullscreenGraph}
+										seekToLabel={t.seekPlaybackTo}
+										onGenerate={generateMindmap}
+										onDownloadSvg={() => {
+											if (downloadMindmapSvgElement(videoId)) {
+												onShowToast?.(
+													isRtl
+														? "تم تحميل خريطة المفاهيم!"
+														: "Mindmap SVG downloaded!",
+													"success",
+												);
+											}
+										}}
+										onOpenFullscreen={() => setIsFullscreenMindmap(true)}
+										onSeek={onSeek}
+									/>
+								</TabsContent>
 
-						<TabsContent
-							value="notes"
-							keepMounted
-							className="absolute inset-0 flex flex-col outline-none data-hidden:hidden"
-						>
-							<NotesTab
-								notes={notes}
-								loading={loadingNotes}
-								isRtl={isRtl}
-								tabLabel={t.notesTab}
-								emptyLabel={t.noNotes}
-								generateLabel={t.generateNotesBtn}
-								onGenerate={generateNotes}
-								onDownloadImage={() => {
-									downloadNotesPng(notes, videoId, isRtl);
-									onShowToast?.(
-										isRtl
-											? "تم تحميل الملاحظات المصورة!"
-											: "Notes image downloaded!",
-										"success",
-									);
-								}}
-							/>
-						</TabsContent>
+								<TabsContent
+									value="notes"
+									keepMounted
+									className="absolute inset-0 flex flex-col outline-none data-hidden:hidden"
+								>
+									<NotesTab
+										notes={notes}
+										loading={loadingNotes}
+										error={notesError}
+										isRtl={isRtl}
+										tabLabel={t.notesTab}
+										emptyLabel={t.noNotes}
+										generateLabel={t.generateNotesBtn}
+										regenerateLabel={t.regenerateBtn}
+										retryLabel={t.retryBtn}
+										onGenerate={generateNotes}
+										onDownloadImage={() => {
+											downloadNotesPng(notes, videoId, isRtl);
+											onShowToast?.(
+												isRtl
+													? "تم تحميل الملاحظات المصورة!"
+													: "Notes image downloaded!",
+												"success",
+											);
+										}}
+									/>
+								</TabsContent>
+							</>
+						)}
 					</div>
 				</Tabs>
 			</div>

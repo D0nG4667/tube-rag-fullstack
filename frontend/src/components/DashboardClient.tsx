@@ -6,12 +6,13 @@ import {
 	Eye,
 	EyeOff,
 	Info,
-	Loader2,
+	RefreshCw,
 	Tv,
+	WifiOff,
 	XCircle,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import ChatPanel from "@/components/ChatPanel";
 import ControlDrawer from "@/components/ControlDrawer";
@@ -32,6 +33,7 @@ import type { ToastMessage } from "./dashboard/types";
 import { UnlockKeyDialog } from "./dashboard/UnlockKeyDialog";
 import { useVideos } from "./dashboard/useVideos";
 import { WorkspaceHeader } from "./dashboard/WorkspaceHeader";
+import { WorkspaceSkeleton } from "./dashboard/WorkspaceSkeleton";
 
 export function DashboardClient({ locale }: { locale: string }) {
 	const t = translations[locale as Locale] || translations.en;
@@ -44,6 +46,7 @@ export function DashboardClient({ locale }: { locale: string }) {
 		selectedWorkspaceId,
 		setSelectedWorkspaceId,
 		hasActiveJob,
+		isOfflineFallback,
 		fetchVideos,
 		fetchWorkspaces,
 	} = useVideos();
@@ -119,14 +122,45 @@ export function DashboardClient({ locale }: { locale: string }) {
 		[],
 	);
 
-	// Check for locally encrypted BYOK envelope on load (never stores plaintext in storage)
+	// Detect locally encrypted BYOK envelope on load without blocking entry
 	useEffect(() => {
 		const saved = localStorage.getItem("tuberag_encrypted_gemini_key");
 		if (saved) {
 			setHasSavedKey(true);
-			setIsUnlockModalOpen(true);
 		}
 	}, []);
+
+	// Ready (completed) video IDs in the currently active workspace
+	const readyWorkspaceVideoIds = useMemo(() => {
+		if (!selectedWorkspace) return undefined;
+		const statusById = new Map(videos.map((v) => [v.id, v.status]));
+		return selectedWorkspace.video_ids.filter((id) => {
+			const st = statusById.get(id);
+			return st === undefined ? true : st === "completed";
+		});
+	}, [selectedWorkspace, videos]);
+
+	const handleSelectVideo = useCallback(
+		(video: (typeof videos)[number]) => {
+			setSelectedVideo(video);
+			// Stay in workspace mode if the clicked video belongs to the active workspace
+			if (
+				selectedWorkspace &&
+				!selectedWorkspace.video_ids.includes(video.id)
+			) {
+				setSelectedWorkspaceId(null);
+			}
+		},
+		[selectedWorkspace, setSelectedVideo, setSelectedWorkspaceId],
+	);
+
+	const handleApiKeyExpired = useCallback(() => {
+		if (hasSavedKey && !geminiApiKey) {
+			setIsUnlockModalOpen(true);
+		} else {
+			setIsSettingsOpen(true);
+		}
+	}, [hasSavedKey, geminiApiKey]);
 
 	// Apply queued seek after switching video via cross-video citation
 	useEffect(() => {
@@ -232,14 +266,7 @@ export function DashboardClient({ locale }: { locale: string }) {
 	};
 
 	if (!mounted) {
-		return (
-			<div className="h-screen w-screen flex items-center justify-center bg-background text-muted-foreground">
-				<Loader2
-					className="w-6 h-6 animate-spin text-accent-cyan"
-					aria-hidden="true"
-				/>
-			</div>
-		);
+		return <WorkspaceSkeleton />;
 	}
 
 	return (
@@ -256,10 +283,7 @@ export function DashboardClient({ locale }: { locale: string }) {
 					workspaces={workspaces}
 					selectedVideoId={selectedVideo?.id || ""}
 					selectedWorkspaceId={selectedWorkspaceId}
-					onSelectVideo={(video) => {
-						setSelectedVideo(video);
-						setSelectedWorkspaceId(null);
-					}}
+					onSelectVideo={handleSelectVideo}
 					onSelectWorkspace={setSelectedWorkspaceId}
 					onIngestSuccess={() => {
 						fetchVideos();
@@ -273,7 +297,7 @@ export function DashboardClient({ locale }: { locale: string }) {
 				/>
 			)}
 
-			<div className="flex-1 flex flex-col p-3 lg:p-6 overflow-hidden h-screen gap-4 lg:gap-6 z-10">
+			<div className="flex-1 flex flex-col p-3 lg:p-6 overflow-hidden h-screen gap-3 lg:gap-5 z-10">
 				<WorkspaceHeader
 					locale={locale}
 					isMobile={isMobile}
@@ -285,15 +309,36 @@ export function DashboardClient({ locale }: { locale: string }) {
 					workspaces={workspaces}
 					selectedVideo={selectedVideo}
 					selectedWorkspaceId={selectedWorkspaceId}
-					onSelectVideo={setSelectedVideo}
+					onSelectVideo={handleSelectVideo}
 					onSelectWorkspace={setSelectedWorkspaceId}
 					onRefreshVideos={fetchVideos}
 					onRefreshWorkspaces={fetchWorkspaces}
 					geminiApiKey={geminiApiKey}
 					hasSavedKey={hasSavedKey}
 					onOpenSettings={() => setIsSettingsOpen(true)}
+					onOpenUnlock={() => setIsUnlockModalOpen(true)}
 					onShowToast={showToast}
 				/>
+
+				{isOfflineFallback && (
+					<div
+						role="status"
+						className="shrink-0 flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs font-medium"
+					>
+						<div className="flex items-center gap-2 min-w-0">
+							<WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+							<span className="truncate">{t.offlineCatalogBanner}</span>
+						</div>
+						<button
+							type="button"
+							onClick={() => void fetchVideos()}
+							className="min-h-[36px] lg:min-h-[28px] px-2.5 py-1 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+						>
+							<RefreshCw className="w-3 h-3" aria-hidden="true" />
+							<span>{t.retryBtn}</span>
+						</button>
+					</div>
+				)}
 
 				<div className="flex-1 flex flex-col lg:flex-row min-h-0 relative">
 					{isMobile ? (
@@ -301,53 +346,23 @@ export function DashboardClient({ locale }: { locale: string }) {
 							defaultValue="workspace"
 							className="flex-grow flex flex-col min-h-0 w-full"
 						>
-							<div className="px-1 shrink-0">
-								<TabsList className="grid w-full grid-cols-2 bg-muted/40 border border-border backdrop-blur-md rounded-xl">
-									<TabsTrigger
-										value="workspace"
-										className="min-h-[40px] text-xs font-semibold py-2 flex items-center justify-center gap-1.5"
-									>
-										<Tv
-											className="w-4 h-4 text-accent-cyan"
-											aria-hidden="true"
-										/>
-										<span>
-											{locale === "ar" ? "الدردشة والتشغيل" : "Play & Chat"}
-										</span>
-									</TabsTrigger>
-									<TabsTrigger
-										value="studystudio"
-										className="min-h-[40px] text-xs font-semibold py-2 flex items-center justify-center gap-1.5"
-									>
-										<Brain
-											className="w-4 h-4 text-accent-cyan"
-											aria-hidden="true"
-										/>
-										<span>
-											{locale === "ar" ? "استوديو الدراسة" : "StudyStudio"}
-										</span>
-									</TabsTrigger>
-								</TabsList>
-							</div>
-
-							<div className="flex-1 min-h-0 pt-3 relative">
+							{/* Content area fills available height; single scroller per tab */}
+							<div className="flex-1 min-h-0 relative">
 								<TabsContent
 									value="workspace"
 									keepMounted
-									className="absolute inset-0 pt-3 flex flex-col gap-4 overflow-y-auto pb-4 data-hidden:hidden"
+									className="absolute inset-0 flex flex-col gap-2.5 overflow-hidden data-hidden:hidden"
 								>
 									<div
 										className={cn(
-											"flex flex-col gap-4 shrink-0 transition-all duration-300",
-											isMobileVideoCollapsed
-												? "h-[56px] min-h-[56px]"
-												: "min-h-[240px] sm:min-h-[300px]",
+											"shrink-0 transition-all duration-300",
+											isMobileVideoCollapsed ? "h-[52px]" : "",
 										)}
 									>
-										<div className="glass-panel p-3 rounded-xl flex-1 flex flex-col min-h-0">
-											<div className="flex items-center justify-between mb-2">
-												<span className="text-xs text-muted-foreground font-semibold tracking-widest uppercase">
-													{t.videoPlayerEngine}
+										<div className="glass-panel p-2.5 rounded-xl flex flex-col">
+											<div className="flex items-center justify-between gap-2">
+												<span className="text-xs text-muted-foreground font-semibold tracking-widest uppercase truncate">
+													{selectedVideo?.title || t.videoPlayerEngine}
 												</span>
 												<button
 													type="button"
@@ -359,7 +374,7 @@ export function DashboardClient({ locale }: { locale: string }) {
 															? "Expand Video"
 															: "Collapse Video"
 													}
-													className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg border border-border bg-muted/50 text-muted-foreground hover:text-foreground transition flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+													className="min-h-[44px] min-w-[44px] p-1.5 rounded-lg border border-border bg-muted/50 text-muted-foreground hover:text-foreground transition flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 												>
 													{isMobileVideoCollapsed ? (
 														<Eye className="w-4 h-4" aria-hidden="true" />
@@ -370,30 +385,34 @@ export function DashboardClient({ locale }: { locale: string }) {
 											</div>
 											<div
 												className={cn(
-													"flex-1 flex flex-col justify-center min-h-0",
+													"mt-2 w-full",
 													isMobileVideoCollapsed && "hidden",
 												)}
 											>
 												<VideoPlayer
 													ref={playerRef}
 													youtubeId={selectedVideo?.youtube_id || ""}
+													emptyMessage={t.playerEmptyState}
 												/>
 											</div>
 										</div>
 									</div>
 
-									<div className="flex-1 flex flex-col min-h-[340px]">
+									<div className="flex-1 min-h-0 flex flex-col">
 										<ChatPanel
 											videoId={selectedVideo?.id || ""}
+											videoTitle={selectedVideo?.title}
+											videoStatus={selectedVideo?.status}
 											workspaceId={selectedWorkspace?.id || null}
 											workspaceName={selectedWorkspace?.name || null}
-											workspaceVideoIds={selectedWorkspace?.video_ids}
+											workspaceVideoIds={readyWorkspaceVideoIds}
 											onSeek={handleSeek}
 											onSeekVideo={handleSeekVideo}
+											onExitWorkspace={() => setSelectedWorkspaceId(null)}
 											onFocusChange={setIsChatFocused}
 											geminiApiKey={geminiApiKey}
 											locale={locale}
-											onApiKeyExpired={() => setIsSettingsOpen(true)}
+											onApiKeyExpired={handleApiKeyExpired}
 										/>
 									</div>
 								</TabsContent>
@@ -401,22 +420,49 @@ export function DashboardClient({ locale }: { locale: string }) {
 								<TabsContent
 									value="studystudio"
 									keepMounted
-									className="absolute inset-0 pt-3 flex flex-col pb-4 data-hidden:hidden"
+									className="absolute inset-0 flex flex-col overflow-hidden data-hidden:hidden"
 								>
 									<div className="flex-1 flex flex-col min-h-0 rounded-xl overflow-hidden border border-border">
 										<StudyStudio
 											videoId={selectedVideo?.id || ""}
 											videoTitle={selectedVideo?.title || ""}
+											videoStatus={selectedVideo?.status}
 											onSeek={handleSeek}
 											geminiApiKey={geminiApiKey}
 											isOpen={true}
 											onToggleOpen={() => {}}
 											locale={locale}
-											onApiKeyExpired={() => setIsSettingsOpen(true)}
+											onApiKeyExpired={handleApiKeyExpired}
 											onShowToast={showToast}
 										/>
 									</div>
 								</TabsContent>
+							</div>
+
+							{/* Docked thumb-zone bottom navigation bar */}
+							<div className="mt-2 shrink-0 safe-area-bottom">
+								<TabsList className="grid w-full grid-cols-2 h-auto p-1 bg-muted/60 border border-border backdrop-blur-md rounded-xl shadow-lg">
+									<TabsTrigger
+										value="workspace"
+										className="min-h-[48px] text-xs font-semibold py-2 flex items-center justify-center gap-1.5 rounded-lg"
+									>
+										<Tv
+											className="w-4 h-4 text-accent-cyan"
+											aria-hidden="true"
+										/>
+										<span>{t.playAndChatTab}</span>
+									</TabsTrigger>
+									<TabsTrigger
+										value="studystudio"
+										className="min-h-[48px] text-xs font-semibold py-2 flex items-center justify-center gap-1.5 rounded-lg"
+									>
+										<Brain
+											className="w-4 h-4 text-accent-cyan"
+											aria-hidden="true"
+										/>
+										<span>{t.studyStudio}</span>
+									</TabsTrigger>
+								</TabsList>
 							</div>
 						</Tabs>
 					) : (
@@ -440,6 +486,7 @@ export function DashboardClient({ locale }: { locale: string }) {
 									<VideoPlayer
 										ref={playerRef}
 										youtubeId={selectedVideo?.youtube_id || ""}
+										emptyMessage={t.playerEmptyState}
 									/>
 								</div>
 							</ResizablePanel>
@@ -460,15 +507,18 @@ export function DashboardClient({ locale }: { locale: string }) {
 								>
 									<ChatPanel
 										videoId={selectedVideo?.id || ""}
+										videoTitle={selectedVideo?.title}
+										videoStatus={selectedVideo?.status}
 										workspaceId={selectedWorkspace?.id || null}
 										workspaceName={selectedWorkspace?.name || null}
-										workspaceVideoIds={selectedWorkspace?.video_ids}
+										workspaceVideoIds={readyWorkspaceVideoIds}
 										onSeek={handleSeek}
 										onSeekVideo={handleSeekVideo}
+										onExitWorkspace={() => setSelectedWorkspaceId(null)}
 										onFocusChange={setIsChatFocused}
 										geminiApiKey={geminiApiKey}
 										locale={locale}
-										onApiKeyExpired={() => setIsSettingsOpen(true)}
+										onApiKeyExpired={handleApiKeyExpired}
 									/>
 								</div>
 							</ResizablePanel>
@@ -498,12 +548,13 @@ export function DashboardClient({ locale }: { locale: string }) {
 									<StudyStudio
 										videoId={selectedVideo?.id || ""}
 										videoTitle={selectedVideo?.title || ""}
+										videoStatus={selectedVideo?.status}
 										onSeek={handleSeek}
 										geminiApiKey={geminiApiKey}
 										isOpen={isRightOpen}
 										onToggleOpen={handleToggleRightPanel}
 										locale={locale}
-										onApiKeyExpired={() => setIsSettingsOpen(true)}
+										onApiKeyExpired={handleApiKeyExpired}
 										onShowToast={showToast}
 									/>
 								</div>
@@ -524,6 +575,8 @@ export function DashboardClient({ locale }: { locale: string }) {
 				showApiKey={showApiKey}
 				setShowApiKey={setShowApiKey}
 				hasSavedKey={hasSavedKey}
+				isKeyLocked={hasSavedKey && !geminiApiKey}
+				onOpenUnlock={() => setIsUnlockModalOpen(true)}
 				onSave={handleSaveKey}
 				onClear={handleClearKey}
 			/>
@@ -551,7 +604,7 @@ export function DashboardClient({ locale }: { locale: string }) {
 				<div
 					role="status"
 					aria-live="polite"
-					className="fixed bottom-6 end-6 z-[100] animate-slide-up safe-area-bottom"
+					className="fixed bottom-20 lg:bottom-6 end-4 lg:end-6 z-[100] animate-slide-up safe-area-bottom"
 				>
 					<div
 						className={cn(

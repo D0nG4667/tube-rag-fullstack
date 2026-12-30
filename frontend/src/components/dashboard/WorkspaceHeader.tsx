@@ -34,6 +34,7 @@ interface WorkspaceHeaderProps {
 	geminiApiKey: string;
 	hasSavedKey: boolean;
 	onOpenSettings: () => void;
+	onOpenUnlock: () => void;
 	onShowToast: (msg: string, type: "success" | "error" | "info") => void;
 }
 
@@ -55,6 +56,7 @@ export function WorkspaceHeader({
 	geminiApiKey,
 	hasSavedKey,
 	onOpenSettings,
+	onOpenUnlock,
 	onShowToast,
 }: WorkspaceHeaderProps) {
 	const t = translations[locale as Locale] || translations.en;
@@ -86,7 +88,6 @@ export function WorkspaceHeader({
 								selectedWorkspaceId={selectedWorkspaceId}
 								onSelectVideo={(video) => {
 									onSelectVideo(video);
-									onSelectWorkspace(null);
 									setIsLeftOpen(false);
 								}}
 								onSelectWorkspace={(wsId) => {
@@ -130,15 +131,27 @@ export function WorkspaceHeader({
 				)}
 
 				{geminiApiKey ? (
-					<div className="flex items-center gap-1.5 text-xs bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 px-2.5 py-1.5 rounded-lg border border-emerald-500/20">
+					<button
+						type="button"
+						onClick={onOpenSettings}
+						aria-label={t.customKeyActive}
+						title={t.settingsTitle}
+						className="min-h-[44px] lg:min-h-0 flex items-center gap-1.5 text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 px-2.5 py-1.5 rounded-lg border border-emerald-500/20 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+					>
 						<Key className="w-3.5 h-3.5" aria-hidden="true" />
 						<span className="hidden sm:inline">{t.customKeyActive}</span>
-					</div>
+					</button>
 				) : hasSavedKey ? (
-					<div className="flex items-center gap-1.5 text-xs bg-amber-500/10 text-amber-700 dark:text-amber-400 px-2.5 py-1.5 rounded-lg border border-amber-500/20">
+					<button
+						type="button"
+						onClick={onOpenUnlock}
+						aria-label={t.unlockSavedKeyBtn}
+						title={t.unlockSavedKeyBtn}
+						className="min-h-[44px] lg:min-h-0 flex items-center gap-1.5 text-xs bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 px-2.5 py-1.5 rounded-lg border border-amber-500/25 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+					>
 						<Lock className="w-3.5 h-3.5" aria-hidden="true" />
 						<span className="hidden sm:inline">{t.lockedKey}</span>
-					</div>
+					</button>
 				) : null}
 
 				<button

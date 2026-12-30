@@ -6,6 +6,7 @@ import {
 	Pause,
 	Play,
 	Radio,
+	RefreshCw,
 	Volume2,
 	VolumeX,
 } from "lucide-react";
@@ -14,7 +15,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import type { DialogueTurn } from "./types";
 import { formatTime } from "./types";
 
-interface PodcastTabProps {
+export interface PodcastTabProps {
 	script: DialogueTurn[];
 	loadingScript: boolean;
 	scriptError: string | null;
@@ -31,12 +32,15 @@ interface PodcastTabProps {
 	isRtl: boolean;
 	emptyLabel: string;
 	generateLabel: string;
+	regenerateLabel: string;
+	retryLabel: string;
 	discussionLabel: string;
 	onGenerateScript: () => void;
 	onPlayToggle: () => void;
 	onMuteToggle: () => void;
 	onDownloadAudio: () => void;
 	onSeekAudio: (e: React.ChangeEvent<HTMLInputElement>) => void;
+	onSelectTurn?: (index: number) => void;
 	onAudioStateChange: (playing: boolean) => void;
 	onAudioEnded: () => void;
 	onTimeUpdate: (time: number) => void;
@@ -60,12 +64,15 @@ export function PodcastTab({
 	isRtl,
 	emptyLabel,
 	generateLabel,
+	regenerateLabel,
+	retryLabel,
 	discussionLabel,
 	onGenerateScript,
 	onPlayToggle,
 	onMuteToggle,
 	onDownloadAudio,
 	onSeekAudio,
+	onSelectTurn,
 	onAudioStateChange,
 	onAudioEnded,
 	onTimeUpdate,
@@ -74,6 +81,29 @@ export function PodcastTab({
 	return (
 		<ScrollArea className="flex-grow min-h-0">
 			<div className="p-4 flex flex-col gap-4">
+				{scriptError && !loadingScript && (
+					<div
+						role="alert"
+						className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-medium flex flex-col gap-2.5 text-start"
+					>
+						<div className="flex items-start gap-2">
+							<AlertTriangle
+								className="w-4 h-4 shrink-0 mt-0.5"
+								aria-hidden="true"
+							/>
+							<span>{scriptError}</span>
+						</div>
+						<button
+							type="button"
+							onClick={onGenerateScript}
+							className="self-start min-h-[44px] lg:min-h-[34px] px-3 py-1.5 rounded-lg bg-accent-cyan hover:bg-cyan-400 text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+						>
+							<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+							<span>{retryLabel}</span>
+						</button>
+					</div>
+				)}
+
 				{!script.length && !loadingScript && (
 					<div className="flex-1 flex flex-col items-center justify-center text-center p-6 border border-dashed border-border rounded-xl bg-muted/30">
 						<Radio
@@ -83,18 +113,6 @@ export function PodcastTab({
 						<span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider mb-3">
 							{emptyLabel}
 						</span>
-						{scriptError && (
-							<div
-								role="alert"
-								className="p-3 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-medium mb-4 flex items-start gap-2 max-w-sm text-start"
-							>
-								<AlertTriangle
-									className="w-4 h-4 shrink-0 mt-0.5"
-									aria-hidden="true"
-								/>
-								<span>{scriptError}</span>
-							</div>
-						)}
 						<button
 							type="button"
 							onClick={onGenerateScript}
@@ -106,11 +124,11 @@ export function PodcastTab({
 				)}
 
 				{loadingScript && (
-					<div className="flex-1 flex flex-col items-center justify-center gap-2 py-12">
-						<Loader2
-							className="w-6 h-6 text-accent-cyan animate-spin"
-							aria-hidden="true"
-						/>
+					<div aria-busy="true" className="flex flex-col gap-3 animate-pulse">
+						<div className="h-24 rounded-xl border border-border bg-card/60" />
+						<div className="h-16 rounded-xl border border-border bg-muted/40" />
+						<div className="h-16 rounded-xl border border-border bg-muted/30" />
+						<div className="h-16 rounded-xl border border-border bg-muted/40" />
 						<span className="text-xs text-muted-foreground font-medium">
 							{isRtl
 								? "جاري إنشاء حوار البودكاست..."
@@ -144,18 +162,30 @@ export function PodcastTab({
 						/>
 
 						<div className="p-4 rounded-xl border border-border bg-card/60 flex flex-col gap-3 shrink-0">
-							<div className="flex justify-between items-center gap-2">
+							<div className="flex justify-between items-center gap-2 flex-wrap">
 								<span className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">
 									{discussionLabel}
 								</span>
-								<div className="flex items-center gap-1.5">
-									<span
-										aria-hidden="true"
-										className="w-2 h-2 rounded-full bg-accent-cyan"
-									/>
-									<span className="text-xs font-semibold text-cyan-700 dark:text-cyan-400">
-										{isUsingSpeechFallback ? "SpeechSynthesis" : "Gemini TTS"}
-									</span>
+								<div className="flex items-center gap-2">
+									<div className="flex items-center gap-1.5">
+										<span
+											aria-hidden="true"
+											className="w-2 h-2 rounded-full bg-accent-cyan"
+										/>
+										<span className="text-xs font-semibold text-cyan-700 dark:text-cyan-400">
+											{isUsingSpeechFallback ? "SpeechSynthesis" : "Gemini TTS"}
+										</span>
+									</div>
+									<button
+										type="button"
+										onClick={onGenerateScript}
+										aria-label={regenerateLabel}
+										title={regenerateLabel}
+										className="min-h-[44px] lg:min-h-[30px] px-2 py-1 rounded-lg border border-border bg-muted/50 hover:bg-muted text-foreground text-xs font-semibold inline-flex items-center gap-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+									>
+										<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+										<span className="hidden sm:inline">{regenerateLabel}</span>
+									</button>
 								</div>
 							</div>
 
@@ -256,14 +286,17 @@ export function PodcastTab({
 								const isRachel =
 									turn.host === "Rachel" || turn.host === "Host A";
 								return (
-									<div
+									<button
 										key={`${turn.host}-${turn.text.slice(0, 48)}`}
-										className={`p-3 rounded-xl border text-xs leading-relaxed transition-all duration-200 flex flex-col gap-1.5 ${
+										type="button"
+										onClick={() => onSelectTurn?.(i)}
+										aria-current={isActive ? "true" : undefined}
+										className={`w-full text-start p-3 rounded-xl border text-xs leading-relaxed transition-all duration-200 flex flex-col gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan ${
 											isActive
-												? "bg-cyan-500/10 border-cyan-500/50 text-foreground"
+												? "bg-cyan-500/10 border-cyan-500/50 text-foreground shadow-sm"
 												: isRachel
-													? "bg-card/80 border-border text-foreground"
-													: "bg-muted/40 border-border text-muted-foreground"
+													? "bg-card/80 border-border text-foreground hover:border-cyan-500/30"
+													: "bg-muted/40 border-border text-muted-foreground hover:text-foreground hover:border-cyan-500/30"
 										}`}
 									>
 										<span
@@ -277,7 +310,7 @@ export function PodcastTab({
 											<span>{turn.host}</span>
 										</span>
 										<span>{turn.text}</span>
-									</div>
+									</button>
 								);
 							})}
 						</div>

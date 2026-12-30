@@ -30,7 +30,7 @@ describe("CustomMarkdown", () => {
 			/>,
 		);
 
-		const badge = screen.getByRole("button", { name: /Slide @ 01:15/i });
+		const badge = screen.getByRole("button", { name: /^Slide @ 01:15$/i });
 		fireEvent.mouseEnter(badge);
 		assert.ok(onHoverSlide.mock.callCount() >= 1);
 		assert.equal(
@@ -105,5 +105,45 @@ describe("CustomMarkdown", () => {
 		assert.equal(screen.queryByRole("link", { name: "evil" }), null);
 		const safeLink = screen.getByRole("link", { name: "safe" });
 		assert.equal(safeLink.getAttribute("href"), "https://example.com");
+	});
+
+	it("opens accessible slide preview on click/tap and closes on Escape while preserving badge seek", () => {
+		const onSeek = mock.fn();
+
+		render(
+			<CustomMarkdown
+				content="Architecture diagram [Slide @ 00:40](cite:slide:40)."
+				onSeek={onSeek}
+				sources={[
+					{
+						chunk_id: "slide-40",
+						content: "System architecture",
+						start_time: 40,
+						end_time: 50,
+						chunk_type: "visual_frame",
+						image_url: "https://example.com/slide-40.webp",
+					},
+				]}
+			/>,
+		);
+
+		const seekBadge = screen.getByRole("button", { name: /^Slide @ 00:40$/i });
+		const previewToggle = screen.getByRole("button", {
+			name: /Preview slide: Slide @ 00:40/i,
+		});
+		assert.equal(previewToggle.getAttribute("aria-expanded"), "false");
+
+		fireEvent.click(previewToggle);
+		assert.equal(previewToggle.getAttribute("aria-expanded"), "true");
+		const img = screen.getByRole("img", { name: /Slide @ 00:40/i });
+		assert.equal(img.getAttribute("src"), "https://example.com/slide-40.webp");
+
+		fireEvent.click(seekBadge);
+		assert.equal(onSeek.mock.callCount(), 1);
+		assert.equal(onSeek.mock.calls[0].arguments[0], 40);
+
+		fireEvent.keyDown(document, { key: "Escape" });
+		assert.equal(previewToggle.getAttribute("aria-expanded"), "false");
+		assert.equal(screen.queryByRole("img", { name: /Slide @ 00:40/i }), null);
 	});
 });

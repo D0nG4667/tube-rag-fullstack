@@ -8,7 +8,6 @@ import {
 	ChevronRight,
 	Film,
 	Folder,
-	Layers,
 	Library,
 	Loader2,
 	Plus,
@@ -20,6 +19,7 @@ import Link from "next/link";
 import type React from "react";
 import { useState } from "react";
 import type { VideoNode, WorkspaceItem } from "@/components/dashboard/types";
+import { WorkspaceManagerSection } from "@/components/drawer/WorkspaceManagerSection";
 import Footer from "@/components/Footer";
 import {
 	Dialog,
@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { type Locale, translations } from "@/lib/translations";
+import { getVideoPipelineStage } from "@/lib/videoStatus";
 
 export interface ControlDrawerProps {
 	videos: VideoNode[];
@@ -70,9 +71,6 @@ export function ControlDrawer({
 	const [searchQuery, setSearchQuery] = useState("");
 	const [videoToDelete, setVideoToDelete] = useState<VideoNode | null>(null);
 
-	const [newWorkspaceName, setNewWorkspaceName] = useState("");
-	const [creatingWorkspace, setCreatingWorkspace] = useState(false);
-
 	const [manualPasteVideo, setManualPasteVideo] = useState<VideoNode | null>(
 		null,
 	);
@@ -80,34 +78,8 @@ export function ControlDrawer({
 	const [isSubmittingManual, setIsSubmittingManual] = useState(false);
 	const [manualError, setManualError] = useState("");
 
-	const handleCreateWorkspace = async (e: React.FormEvent<HTMLFormElement>) => {
-		e.preventDefault();
-		const name = newWorkspaceName.trim();
-		if (!name || creatingWorkspace) return;
-		setCreatingWorkspace(true);
-		try {
-			const res = await fetch(
-				`${process.env.NEXT_PUBLIC_API_URL}/api/v1/workspaces`,
-				{
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ name }),
-				},
-			);
-			if (!res.ok) throw new Error("Failed to create workspace");
-			setNewWorkspaceName("");
-			onIngestSuccess();
-			onShowToast?.(
-				isRtl ? "تم إنشاء مساحة العمل بنجاح!" : "Workspace created!",
-				"success",
-			);
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : "Error";
-			onShowToast?.(msg, "error");
-		} finally {
-			setCreatingWorkspace(false);
-		}
-	};
+	const activeWorkspace =
+		workspaces.find((ws) => ws.id === selectedWorkspaceId) || null;
 
 	const handleManualSubmit = async () => {
 		if (!manualPasteVideo || !transcriptInput.trim()) return;
@@ -305,61 +277,15 @@ export function ControlDrawer({
 					<div className="p-4 flex flex-col gap-4">
 						{/* Multi-video Workspace Folders */}
 						{onSelectWorkspace && (
-							<div className="flex flex-col gap-2 pb-3 border-b border-border">
-								<span className="text-xs text-muted-foreground font-semibold tracking-wider uppercase flex items-center gap-1.5">
-									<Layers className="w-3.5 h-3.5" aria-hidden="true" />
-									{isRtl ? "مساحات العمل (متعددة)" : "Workspaces (Multi-Video)"}
-								</span>
-								<form onSubmit={handleCreateWorkspace} className="flex gap-1.5">
-									<label htmlFor="workspace-name-input" className="sr-only">
-										{isRtl ? "اسم مساحة العمل" : "Workspace name"}
-									</label>
-									<input
-										id="workspace-name-input"
-										type="text"
-										value={newWorkspaceName}
-										onChange={(e) => setNewWorkspaceName(e.target.value)}
-										placeholder={
-											isRtl ? "مجلد بحث جديد..." : "New workspace folder..."
-										}
-										className="flex-1 px-2.5 py-1.5 text-xs rounded-lg bg-muted/60 border border-input focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan text-foreground"
-									/>
-									<button
-										type="submit"
-										disabled={creatingWorkspace || !newWorkspaceName.trim()}
-										aria-label={isRtl ? "إنشاء مساحة عمل" : "Create workspace"}
-										className="px-2.5 py-1.5 rounded-lg border border-border bg-muted hover:bg-muted/80 text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
-									>
-										<Plus className="w-3.5 h-3.5" aria-hidden="true" />
-									</button>
-								</form>
-								{workspaces.length > 0 && (
-									<div className="flex flex-col gap-1">
-										{workspaces.map((ws) => {
-											const active = selectedWorkspaceId === ws.id;
-											return (
-												<button
-													key={ws.id}
-													type="button"
-													onClick={() =>
-														onSelectWorkspace(active ? null : ws.id)
-													}
-													className={`w-full text-start px-3 py-2 rounded-lg border text-xs flex items-center justify-between transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan ${
-														active
-															? "bg-cyan-500/10 border-cyan-500/40 text-cyan-700 dark:text-cyan-300 font-semibold"
-															: "bg-muted/30 border-border text-foreground hover:bg-muted/60"
-													}`}
-												>
-													<span className="truncate">{ws.name}</span>
-													<span className="text-xs font-mono text-muted-foreground ms-2 shrink-0">
-														{ws.video_ids.length}/10
-													</span>
-												</button>
-											);
-										})}
-									</div>
-								)}
-							</div>
+							<WorkspaceManagerSection
+								workspaces={workspaces}
+								videos={videos}
+								selectedWorkspaceId={selectedWorkspaceId}
+								onSelectWorkspace={onSelectWorkspace}
+								onRefreshWorkspaces={onIngestSuccess}
+								locale={locale}
+								onShowToast={onShowToast}
+							/>
 						)}
 
 						{/* Video Search & List */}
@@ -394,16 +320,21 @@ export function ControlDrawer({
 						) : (
 							<div className="flex flex-col gap-2">
 								{filteredVideos.map((vid) => {
-									const isSelected =
-										vid.id === selectedVideoId && !selectedWorkspaceId;
-									const isProcessing =
-										vid.status !== "completed" && vid.status !== "failed";
+									const isLoadedInPlayer = vid.id === selectedVideoId;
+									const isInActiveWorkspace = Boolean(
+										activeWorkspace?.video_ids.includes(vid.id),
+									);
+									const stage = getVideoPipelineStage(vid.status);
+									const stepLabel = t.stepOfFour.replace(
+										"{current}",
+										String(stage.stepIndex),
+									);
 
 									return (
 										<div
 											key={vid.id}
 											className={`w-full text-start p-3 rounded-xl border text-sm transition flex flex-col gap-1.5 group/card relative ${
-												isSelected
+												isLoadedInPlayer
 													? "bg-cyan-500/10 border-cyan-500/40 text-cyan-800 dark:text-cyan-300"
 													: "bg-muted/30 border-border text-foreground hover:bg-muted/60"
 											}`}
@@ -412,7 +343,7 @@ export function ControlDrawer({
 												<button
 													type="button"
 													onClick={() => onSelectVideo(vid)}
-													className="flex items-center gap-2 font-medium truncate flex-1 min-w-0 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan rounded"
+													className="flex items-center gap-2 font-medium truncate flex-1 min-w-0 min-h-[44px] lg:min-h-0 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan rounded"
 												>
 													<Film
 														className="w-4 h-4 shrink-0 text-muted-foreground group-hover/card:text-accent-cyan transition"
@@ -428,7 +359,7 @@ export function ControlDrawer({
 														type="button"
 														onClick={() => setVideoToDelete(vid)}
 														aria-label={`Delete ${vid.title || vid.youtube_id}`}
-														className="opacity-100 lg:opacity-0 lg:group-hover/card:opacity-100 focus-visible:opacity-100 p-1.5 rounded-lg hover:bg-rose-500/15 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+														className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 flex items-center justify-center opacity-100 lg:opacity-0 lg:group-hover/card:opacity-100 focus-visible:opacity-100 p-1.5 rounded-lg hover:bg-rose-500/15 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
 													>
 														<Trash2
 															className="w-3.5 h-3.5"
@@ -438,41 +369,75 @@ export function ControlDrawer({
 												)}
 											</div>
 
-											<div className="flex justify-between items-center text-xs w-full">
-												<span className="text-muted-foreground font-mono">
-													ID: {vid.youtube_id}
-												</span>
+											<div className="flex justify-between items-center gap-2 text-xs w-full">
+												<div className="flex items-center gap-1.5 min-w-0">
+													<span className="text-muted-foreground font-mono truncate">
+														{vid.youtube_id}
+													</span>
+													{isInActiveWorkspace && (
+														<span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/25 shrink-0">
+															{t.inWorkspaceBadge}
+														</span>
+													)}
+												</div>
 
-												<div className="flex items-center gap-1.5">
+												<div className="flex items-center gap-1.5 shrink-0">
 													<span
 														aria-hidden="true"
 														className={`inline-flex rounded-full h-2 w-2 ${
-															vid.status === "completed"
+															stage.isReady
 																? "bg-emerald-500"
-																: vid.status === "failed"
+																: stage.isFailed
 																	? "bg-rose-500"
 																	: "bg-amber-500"
-														} ${isProcessing ? "animate-pulse" : ""}`}
+														} ${stage.isProcessing ? "animate-pulse" : ""}`}
 													/>
 													<span
-														className={`text-xs uppercase font-semibold tracking-wide ${
-															vid.status === "completed"
+														className={`text-xs font-semibold tracking-wide ${
+															stage.isReady
 																? "text-emerald-700 dark:text-emerald-400"
-																: vid.status === "failed"
+																: stage.isFailed
 																	? "text-rose-700 dark:text-rose-400"
 																	: "text-amber-700 dark:text-amber-400"
 														}`}
 													>
-														{vid.status}
+														{t[stage.labelKey]}
 													</span>
 												</div>
 											</div>
 
-											{vid.status === "failed" && (
+											{stage.isProcessing && (
+												<div className="flex flex-col gap-1 pt-0.5">
+													<div
+														role="progressbar"
+														aria-valuemin={1}
+														aria-valuemax={4}
+														aria-valuenow={stage.stepIndex}
+														aria-label={`${t[stage.labelKey]} (${stepLabel})`}
+														className="grid grid-cols-4 gap-1 h-1"
+													>
+														{([1, 2, 3, 4] as const).map((step) => (
+															<div
+																key={step}
+																className={`rounded-full transition-colors ${
+																	step <= stage.stepIndex
+																		? "bg-amber-500"
+																		: "bg-muted"
+																}`}
+															/>
+														))}
+													</div>
+													<span className="text-[10px] text-muted-foreground font-medium">
+														{stepLabel}
+													</span>
+												</div>
+											)}
+
+											{stage.isFailed && (
 												<button
 													type="button"
 													onClick={() => setManualPasteVideo(vid)}
-													className="mt-1 text-xs w-full min-h-[36px] py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-400 hover:bg-accent-cyan hover:text-zinc-950 hover:border-accent-cyan transition flex items-center justify-center font-medium gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+													className="mt-1 text-xs w-full min-h-[44px] lg:min-h-[36px] py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-400 hover:bg-accent-cyan hover:text-zinc-950 hover:border-accent-cyan transition flex items-center justify-center font-medium gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 												>
 													<Plus className="w-3.5 h-3.5" aria-hidden="true" />
 													<span>
@@ -582,7 +547,7 @@ export function ControlDrawer({
 									type="button"
 									onClick={() => setVideoToDelete(null)}
 									aria-label="Close delete dialog"
-									className="p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+									className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground transition flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 								>
 									<X className="w-4 h-4" aria-hidden="true" />
 								</button>
@@ -653,7 +618,7 @@ export function ControlDrawer({
 										setManualError("");
 									}}
 									aria-label="Close manual transcript dialog"
-									className="p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+									className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground transition flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 								>
 									<X className="w-4 h-4" aria-hidden="true" />
 								</button>

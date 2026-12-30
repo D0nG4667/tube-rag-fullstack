@@ -1,6 +1,14 @@
 "use client";
 
-import { AlertTriangle, Eye, EyeOff, Key, Trash2, X } from "lucide-react";
+import {
+	AlertTriangle,
+	Eye,
+	EyeOff,
+	Key,
+	Trash2,
+	Unlock,
+	X,
+} from "lucide-react";
 import type React from "react";
 import {
 	Dialog,
@@ -21,6 +29,8 @@ interface ByokSettingsDialogProps {
 	showApiKey: boolean;
 	setShowApiKey: (val: boolean) => void;
 	hasSavedKey: boolean;
+	isKeyLocked?: boolean;
+	onOpenUnlock?: () => void;
 	onSave: (e: React.FormEvent<HTMLFormElement>) => void;
 	onClear: () => void;
 }
@@ -36,6 +46,8 @@ export function ByokSettingsDialog({
 	showApiKey,
 	setShowApiKey,
 	hasSavedKey,
+	isKeyLocked = false,
+	onOpenUnlock,
 	onSave,
 	onClear,
 }: ByokSettingsDialogProps) {
@@ -58,7 +70,7 @@ export function ByokSettingsDialog({
 						type="button"
 						onClick={() => onOpenChange(false)}
 						aria-label="Close settings"
-						className="min-h-[36px] min-w-[36px] p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground transition flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+						className="min-h-[44px] min-w-[44px] lg:min-h-[36px] lg:min-w-[36px] p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground transition flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 					>
 						<X className="w-4 h-4" aria-hidden="true" />
 					</button>
@@ -67,6 +79,20 @@ export function ByokSettingsDialog({
 				<DialogDescription className="text-xs text-muted-foreground leading-relaxed">
 					{t.settingsDesc}
 				</DialogDescription>
+
+				{isKeyLocked && onOpenUnlock && (
+					<button
+						type="button"
+						onClick={() => {
+							onOpenChange(false);
+							onOpenUnlock();
+						}}
+						className="w-full min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-lg border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-semibold flex items-center justify-center gap-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+					>
+						<Unlock className="w-4 h-4" aria-hidden="true" />
+						<span>{t.unlockSavedKeyBtn}</span>
+					</button>
+				)}
 
 				<form onSubmit={onSave} className="flex flex-col gap-4">
 					<div className="flex flex-col gap-1.5">
@@ -90,7 +116,7 @@ export function ByokSettingsDialog({
 								type="button"
 								onClick={() => setShowApiKey(!showApiKey)}
 								aria-label={showApiKey ? "Hide API key" : "Show API key"}
-								className="absolute end-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+								className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 flex items-center justify-center absolute end-0.5 lg:end-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
 							>
 								{showApiKey ? (
 									<EyeOff className="w-4 h-4" aria-hidden="true" />

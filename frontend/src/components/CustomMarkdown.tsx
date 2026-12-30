@@ -1,7 +1,9 @@
 import { motion } from "framer-motion";
-import { Film, Image as ImageIcon, Mic } from "lucide-react";
+import { Eye, Film, Image as ImageIcon, Mic, Play, X } from "lucide-react";
 import type React from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { translations } from "@/lib/translations";
 
 export interface MarkdownSourceChunk {
 	chunk_id: string;
@@ -91,6 +93,14 @@ function isTableSeparatorLine(line: string): boolean {
 	);
 }
 
+interface PinnedSlidePreview {
+	key: string;
+	url: string;
+	label: string;
+	seconds: number;
+	videoId?: string;
+}
+
 export function CustomMarkdown({
 	content,
 	onSeek,
@@ -99,7 +109,29 @@ export function CustomMarkdown({
 	onHoverSlide,
 	isRtl = false,
 }: CustomMarkdownProps) {
+	const t = isRtl ? translations.ar : translations.en;
+	const [pinnedSlide, setPinnedSlide] = useState<PinnedSlidePreview | null>(
+		null,
+	);
+
+	useEffect(() => {
+		if (!pinnedSlide) return;
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				setPinnedSlide(null);
+			}
+		};
+		document.addEventListener("keydown", handleKeyDown);
+		return () => document.removeEventListener("keydown", handleKeyDown);
+	}, [pinnedSlide]);
+
 	if (!content) return null;
+
+	const togglePinnedSlide = (preview: PinnedSlidePreview) => {
+		setPinnedSlide((current) =>
+			current?.key === preview.key ? null : preview,
+		);
+	};
 
 	const applyRegexPass = (
 		nodes: React.ReactNode[],
@@ -148,41 +180,79 @@ export function CustomMarkdown({
 				);
 				const imageUrl = matchingSource?.image_url;
 
+				const isExpanded = pinnedSlide?.key === key;
+				const seekTarget = () => {
+					if (onSeekVideo) {
+						onSeekVideo(targetVideoId, seconds);
+					} else {
+						onSeek(seconds);
+					}
+				};
+
 				return (
-					<Badge
+					<span
 						key={key}
-						variant="outline"
-						className="align-middle transition mx-0.5 cursor-pointer bg-cyan-100 dark:bg-cyan-950/40 border-cyan-300 dark:border-cyan-800/60 text-cyan-900 dark:text-cyan-300 hover:bg-cyan-200 dark:hover:bg-cyan-900/60"
-						render={
-							<motion.button
-								whileHover={{ scale: 1.03 }}
-								whileTap={{ scale: 0.97 }}
-								transition={{ type: "spring", stiffness: 400, damping: 20 }}
-								onClick={() => {
-									if (onSeekVideo) {
-										onSeekVideo(targetVideoId, seconds);
-									} else {
-										onSeek(seconds);
-									}
-								}}
-								onMouseEnter={(e: React.MouseEvent) => {
-									if (imageUrl && onHoverSlide) {
-										onHoverSlide(imageUrl, e.clientX, e.clientY);
-									}
-								}}
-								onMouseMove={(e: React.MouseEvent) => {
-									if (imageUrl && onHoverSlide) {
-										onHoverSlide(imageUrl, e.clientX, e.clientY);
-									}
-								}}
-								onMouseLeave={() => onHoverSlide?.(null, 0, 0)}
-								type="button"
-							/>
-						}
+						className="inline-flex items-center gap-0.5 align-middle mx-0.5"
 					>
-						<Film className="w-3 h-3 shrink-0" aria-hidden="true" />
-						<span>{label}</span>
-					</Badge>
+						<Badge
+							variant="outline"
+							className="align-middle transition cursor-pointer bg-cyan-100 dark:bg-cyan-950/40 border-cyan-300 dark:border-cyan-800/60 text-cyan-900 dark:text-cyan-300 hover:bg-cyan-200 dark:hover:bg-cyan-900/60"
+							render={
+								<motion.button
+									whileHover={{ scale: 1.03 }}
+									whileTap={{ scale: 0.97 }}
+									transition={{ type: "spring", stiffness: 400, damping: 20 }}
+									onClick={seekTarget}
+									onMouseEnter={(e: React.MouseEvent) => {
+										if (imageUrl && onHoverSlide) {
+											onHoverSlide(imageUrl, e.clientX, e.clientY);
+										}
+									}}
+									onMouseMove={(e: React.MouseEvent) => {
+										if (imageUrl && onHoverSlide) {
+											onHoverSlide(imageUrl, e.clientX, e.clientY);
+										}
+									}}
+									onMouseLeave={() => onHoverSlide?.(null, 0, 0)}
+									onFocus={(e: React.FocusEvent<HTMLButtonElement>) => {
+										if (imageUrl && onHoverSlide) {
+											const rect = e.currentTarget.getBoundingClientRect();
+											onHoverSlide(imageUrl, rect.left, rect.top);
+										}
+									}}
+									onBlur={() => onHoverSlide?.(null, 0, 0)}
+									type="button"
+								/>
+							}
+						>
+							<Film className="w-3 h-3 shrink-0" aria-hidden="true" />
+							<span>{label}</span>
+						</Badge>
+						{imageUrl && (
+							<button
+								type="button"
+								onClick={() =>
+									togglePinnedSlide({
+										key,
+										url: imageUrl,
+										label,
+										seconds,
+										videoId: targetVideoId,
+									})
+								}
+								aria-expanded={isExpanded}
+								aria-label={`${t.previewSlideLabel}: ${label}`}
+								title={t.previewSlideLabel}
+								className={`inline-flex items-center justify-center w-6 h-6 rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan ${
+									isExpanded
+										? "bg-accent-cyan text-zinc-950 border-accent-cyan"
+										: "bg-cyan-50 dark:bg-cyan-950/60 border-cyan-300 dark:border-cyan-800/70 text-cyan-800 dark:text-cyan-300 hover:bg-cyan-100 dark:hover:bg-cyan-900/60"
+								}`}
+							>
+								<Eye className="w-3 h-3" aria-hidden="true" />
+							</button>
+						)}
+					</span>
 				);
 			},
 			"cite-video",
@@ -203,45 +273,80 @@ export function CustomMarkdown({
 					: undefined;
 				const imageUrl = matchingSource?.image_url;
 
+				const displayLabel = `${isRtl ? (isSlide ? "شريحة" : "نص") : label} @ ${timeStr}`;
+				const isExpanded = pinnedSlide?.key === key;
+
 				return (
-					<Badge
+					<span
 						key={key}
-						variant="outline"
-						className={`align-middle transition mx-0.5 cursor-pointer ${
-							isSlide
-								? "bg-violet-100 dark:bg-violet-950/40 border-violet-300 dark:border-violet-800/60 text-violet-900 dark:text-violet-300 hover:bg-violet-200 dark:hover:bg-violet-900/60"
-								: "bg-cyan-100 dark:bg-cyan-950/40 border-cyan-300 dark:border-cyan-800/60 text-cyan-900 dark:text-cyan-300 hover:bg-cyan-200 dark:hover:bg-cyan-900/60"
-						}`}
-						render={
-							<motion.button
-								whileHover={{ scale: 1.03 }}
-								whileTap={{ scale: 0.97 }}
-								transition={{ type: "spring", stiffness: 400, damping: 20 }}
-								onClick={() => onSeek(seconds)}
-								onMouseEnter={(e: React.MouseEvent) => {
-									if (imageUrl && onHoverSlide) {
-										onHoverSlide(imageUrl, e.clientX, e.clientY);
-									}
-								}}
-								onMouseMove={(e: React.MouseEvent) => {
-									if (imageUrl && onHoverSlide) {
-										onHoverSlide(imageUrl, e.clientX, e.clientY);
-									}
-								}}
-								onMouseLeave={() => onHoverSlide?.(null, 0, 0)}
-								type="button"
-							/>
-						}
+						className="inline-flex items-center gap-0.5 align-middle mx-0.5"
 					>
-						{isSlide ? (
-							<ImageIcon className="w-3 h-3 shrink-0" aria-hidden="true" />
-						) : (
-							<Mic className="w-3 h-3 shrink-0" aria-hidden="true" />
+						<Badge
+							variant="outline"
+							className={`align-middle transition cursor-pointer ${
+								isSlide
+									? "bg-violet-100 dark:bg-violet-950/40 border-violet-300 dark:border-violet-800/60 text-violet-900 dark:text-violet-300 hover:bg-violet-200 dark:hover:bg-violet-900/60"
+									: "bg-cyan-100 dark:bg-cyan-950/40 border-cyan-300 dark:border-cyan-800/60 text-cyan-900 dark:text-cyan-300 hover:bg-cyan-200 dark:hover:bg-cyan-900/60"
+							}`}
+							render={
+								<motion.button
+									whileHover={{ scale: 1.03 }}
+									whileTap={{ scale: 0.97 }}
+									transition={{ type: "spring", stiffness: 400, damping: 20 }}
+									onClick={() => onSeek(seconds)}
+									onMouseEnter={(e: React.MouseEvent) => {
+										if (imageUrl && onHoverSlide) {
+											onHoverSlide(imageUrl, e.clientX, e.clientY);
+										}
+									}}
+									onMouseMove={(e: React.MouseEvent) => {
+										if (imageUrl && onHoverSlide) {
+											onHoverSlide(imageUrl, e.clientX, e.clientY);
+										}
+									}}
+									onMouseLeave={() => onHoverSlide?.(null, 0, 0)}
+									onFocus={(e: React.FocusEvent<HTMLButtonElement>) => {
+										if (imageUrl && onHoverSlide) {
+											const rect = e.currentTarget.getBoundingClientRect();
+											onHoverSlide(imageUrl, rect.left, rect.top);
+										}
+									}}
+									onBlur={() => onHoverSlide?.(null, 0, 0)}
+									type="button"
+								/>
+							}
+						>
+							{isSlide ? (
+								<ImageIcon className="w-3 h-3 shrink-0" aria-hidden="true" />
+							) : (
+								<Mic className="w-3 h-3 shrink-0" aria-hidden="true" />
+							)}
+							<span>{displayLabel}</span>
+						</Badge>
+						{imageUrl && (
+							<button
+								type="button"
+								onClick={() =>
+									togglePinnedSlide({
+										key,
+										url: imageUrl,
+										label: displayLabel,
+										seconds,
+									})
+								}
+								aria-expanded={isExpanded}
+								aria-label={`${t.previewSlideLabel}: ${displayLabel}`}
+								title={t.previewSlideLabel}
+								className={`inline-flex items-center justify-center w-6 h-6 rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan ${
+									isExpanded
+										? "bg-accent-cyan text-zinc-950 border-accent-cyan"
+										: "bg-violet-50 dark:bg-violet-950/60 border-violet-300 dark:border-violet-800/70 text-violet-800 dark:text-violet-300 hover:bg-violet-100 dark:hover:bg-violet-900/60"
+								}`}
+							>
+								<Eye className="w-3 h-3" aria-hidden="true" />
+							</button>
 						)}
-						<span>
-							{isRtl ? (isSlide ? "شريحة" : "نص") : label} @ {timeStr}
-						</span>
-					</Badge>
+					</span>
 				);
 			},
 			"cite",
@@ -572,7 +677,56 @@ export function CustomMarkdown({
 
 	flushList();
 
-	return <div className="flex flex-col select-text">{renderedBlocks}</div>;
+	return (
+		<div className="flex flex-col select-text">
+			{renderedBlocks}
+			{pinnedSlide && (
+				<section
+					aria-label={`${t.previewSlideLabel}: ${pinnedSlide.label}`}
+					className="mt-2.5 rounded-xl border border-border bg-popover/95 backdrop-blur-md p-2.5 shadow-lg flex flex-col gap-2"
+				>
+					<div className="flex items-center justify-between gap-2">
+						<span className="text-[11px] font-semibold text-foreground truncate">
+							{pinnedSlide.label}
+						</span>
+						<div className="flex items-center gap-1 shrink-0">
+							<button
+								type="button"
+								onClick={() => {
+									if (pinnedSlide.videoId && onSeekVideo) {
+										onSeekVideo(pinnedSlide.videoId, pinnedSlide.seconds);
+									} else {
+										onSeek(pinnedSlide.seconds);
+									}
+								}}
+								className="min-h-[36px] px-2.5 py-1 rounded-lg bg-accent-cyan text-zinc-950 text-[11px] font-semibold flex items-center gap-1 hover:bg-cyan-400 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+							>
+								<Play className="w-3 h-3 fill-zinc-950" aria-hidden="true" />
+								<span>{t.seekToSlide}</span>
+							</button>
+							<button
+								type="button"
+								onClick={() => setPinnedSlide(null)}
+								aria-label={t.closeSlidePreview}
+								className="min-h-[36px] min-w-[36px] rounded-lg border border-border bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan"
+							>
+								<X className="w-3.5 h-3.5" aria-hidden="true" />
+							</button>
+						</div>
+					</div>
+					<div className="w-full aspect-video rounded-lg overflow-hidden bg-zinc-900 border border-border">
+						{/* biome-ignore lint/performance/noImgElement: dynamic external Supabase Storage slide preview thumbnail */}
+						<img
+							src={pinnedSlide.url}
+							alt={pinnedSlide.label}
+							loading="lazy"
+							className="w-full h-full object-contain"
+						/>
+					</div>
+				</section>
+			)}
+		</div>
+	);
 }
 
 export default CustomMarkdown;

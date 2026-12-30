@@ -23,6 +23,7 @@ export type StudyStudioTab = "outline" | "podcast" | "mindmap" | "notes";
 export interface StudyStudioProps {
 	videoId: string;
 	videoTitle: string;
+	videoStatus?: string;
 	onSeek: (seconds: number) => void;
 	geminiApiKey?: string;
 	isOpen: boolean;

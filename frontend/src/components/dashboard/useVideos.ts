@@ -12,6 +12,7 @@ export function useVideos() {
 		null,
 	);
 	const [isRealtimeActive, setIsRealtimeActive] = useState(true);
+	const [isOfflineFallback, setIsOfflineFallback] = useState(false);
 
 	const fetchVideos = useCallback(async () => {
 		try {
@@ -21,6 +22,7 @@ export function useVideos() {
 				.order("created_at", { ascending: false });
 
 			if (error) throw error;
+			setIsOfflineFallback(false);
 			if (data && data.length > 0) {
 				const processed = data.map((vid) => ({
 					...vid,
@@ -49,6 +51,7 @@ export function useVideos() {
 			}
 		} catch (err) {
 			console.error("Error fetching videos:", err);
+			setIsOfflineFallback(true);
 			setVideos(CATALOG_VIDEOS);
 			setSelectedVideo((current) => current || CATALOG_VIDEOS[0]);
 		}
@@ -114,6 +117,7 @@ export function useVideos() {
 		selectedWorkspaceId,
 		setSelectedWorkspaceId,
 		hasActiveJob,
+		isOfflineFallback,
 		fetchVideos,
 		fetchWorkspaces,
 	};

@@ -79,9 +79,9 @@ function SheetContent({
 
 export {
 	Sheet,
-	SheetTrigger,
 	SheetClose,
 	SheetContent,
 	SheetOverlay,
 	SheetPortal,
+	SheetTrigger,
 };

@@ -1,6 +1,12 @@
 "use client";
 
-import { forwardRef, useImperativeHandle, useRef } from "react";
+import {
+	forwardRef,
+	useEffect,
+	useImperativeHandle,
+	useRef,
+	useState,
+} from "react";
 import ReactPlayer, { type YouTubeConfig } from "react-player/youtube";
 
 export interface VideoPlayerRef {
@@ -9,19 +15,35 @@ export interface VideoPlayerRef {
 
 export interface VideoPlayerProps {
 	youtubeId: string;
+	emptyMessage?: string;
 	onProgress?: (state: { playedSeconds: number }) => void;
 }
 
 const YOUTUBE_PLAYER_CONFIG: YouTubeConfig = {
-	playerVars: { autoplay: 1, rel: 0 },
+	playerVars: { autoplay: 0, rel: 0 },
 };
 
 export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
-	({ youtubeId, onProgress }, ref) => {
+	(
+		{
+			youtubeId,
+			emptyMessage = "Select a video from the sources drawer to begin.",
+			onProgress,
+		},
+		ref,
+	) => {
 		const playerRef = useRef<ReactPlayer>(null);
+		const [shouldPlay, setShouldPlay] = useState(false);
+
+		// Reset autoplay state whenever the loaded video changes so loads stay quiet
+		// biome-ignore lint/correctness/useExhaustiveDependencies: reset play flag intentionally on youtubeId change
+		useEffect(() => {
+			setShouldPlay(false);
+		}, [youtubeId]);
 
 		useImperativeHandle(ref, () => ({
 			seekTo: (seconds: number) => {
+				setShouldPlay(true);
 				playerRef.current?.seekTo(seconds, "seconds");
 			},
 		}));
@@ -37,13 +59,15 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
 						width="100%"
 						height="100%"
 						controls
-						playing
+						playing={shouldPlay}
+						onPlay={() => setShouldPlay(true)}
+						onPause={() => setShouldPlay(false)}
 						onProgress={onProgress}
 						config={YOUTUBE_PLAYER_CONFIG}
 					/>
 				) : (
-					<div className="text-zinc-500 italic text-sm px-4 text-center">
-						Select a video from the control drawer to begin.
+					<div className="text-muted-foreground italic text-sm px-4 text-center">
+						{emptyMessage}
 					</div>
 				)}
 			</div>
