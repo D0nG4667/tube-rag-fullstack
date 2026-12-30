@@ -37,8 +37,8 @@ Implement an advanced, multi-agent orchestrator powered by Gemini 2.5 Flash capa
 
 CORE FEATURES & INGESTION PIPELINE (The Serverless FastAPI Cloud Blueprint):
 1. The 3-Stage Ingestion Flow:
-   - Stage 1 (Public Endpoint `/api/ingest`): Receives the YouTube URL, publishes a message to Upstash QStash, and immediately returns a 202 Accepted response to the frontend.
-   - Stage 2 (Internal Webhook Endpoint `/api/internal/process-video`): Receives the webhook payload from QStash. It attempts to fetch native transcripts using `youtube-transcript-api`. If none exist, it runs `yt-dlp` to extract `.m4a` audio and transcribes via OpenAI Whisper API. (Execute this in a non-blocking thread so the QStash HTTP connection remains open).
+   - Stage 1 (Public Endpoint `/api/v1/ingest`): Receives the YouTube URL, publishes a message to Upstash QStash, and immediately returns a 202 Accepted response to the frontend.
+   - Stage 2 (Internal Webhook Endpoint `/api/v1/internal/process-video`): Receives the webhook payload from QStash. It attempts to fetch native transcripts using `youtube-transcript-api`. If none exist, it runs `yt-dlp` to extract `.m4a` audio and transcribes via OpenAI Whisper API. (Execute this in a non-blocking thread so the QStash HTTP connection remains open).
    - Stage 3: Chunk the text and embed it into Supabase pgvector. CRITICAL: Every vector chunk MUST include metadata for `video_id`, `workspace_id`, `channel_name`, `start_time`, and `end_time`.
 2. Visual-Aware (Frame Sampling): Include a QStash queued placeholder function that uses a vision model to sample frames every 10 seconds to extract text from slide decks or code screens.
 

@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+. "$(dirname -- "$0")/_/husky.sh"
+
+# Frontend staged checks (Biome via lint-staged)
+FRONTEND_STAGED=$(git diff --cached --name-only --diff-filter=ACMR -- 'frontend/')
+if [ -n "$FRONTEND_STAGED" ]; then
+  pnpm --dir frontend exec lint-staged
+fi
+
+# Backend staged Python checks (Ruff lint + format check)
+BACKEND_STAGED=$(git diff --cached --name-only --diff-filter=ACMR -- 'backend/*.py' 'backend/**/*.py' | sed 's|^backend/||')
+if [ -n "$BACKEND_STAGED" ]; then
+  # shellcheck disable=SC2086
+  uv --directory backend run ruff check $BACKEND_STAGED
+  # shellcheck disable=SC2086
+  uv --directory backend run ruff format --check $BACKEND_STAGED
+fi

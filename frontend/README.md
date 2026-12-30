@@ -57,10 +57,13 @@ NEXT_PUBLIC_COFFEE_URL=https://sociabuzz.com/gabcares/support
    pnpm dev
    ```
 
-3. **Verify compilation & typecheck:**
+3. **Verify compilation, types & unit tests:**
    ```bash
-   pnpm build
+   pnpm exec tsc --noEmit
+   pnpm test
+   pnpm run build
    ```
+   Tests run via an in-process native `node:test` + `module.registerHooks` + `happy-dom` runner (`scripts/run-tests.mjs` and `scripts/test-register.mjs`).
 
 4. **Lint and Format checks:**
    ```bash

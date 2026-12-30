@@ -17,32 +17,29 @@ graph TD
     User <-->|WebGL / HTML UI| FE
     FE <-->|REST / Chat RAG APIs| BE
     BE <-->|pgvector retrieval & storage| DB
-    BE <-->|QStash Webhooks (Production)| QS
-    BE <-->|Local BackgroundTasks (Local Dev)| BE
+    BE <-->|QStash Webhooks| QS
 ```
 
 The codebase is organized as a monorepo containing two distinct root packages:
-* **`/frontend`**: Implements the premium WebGL and DOM layering client app. Powered by React Three Fiber, GSAP, Tailwind CSS, and shadcn/ui.
-* **`/backend`**: Implements the serverless API layer. Powered by FastAPI, Supabase pgvector, and Upstash QStash.
+* **`/frontend`**: Implements the premium WebGL and DOM layering client app. Powered by React Three Fiber, GSAP, Tailwind CSS v3, and Base UI / shadcn tokens.
+* **`/backend`**: Implements the serverless API layer. Powered by FastAPI, Supabase pgvector (with Row Level Security), and Upstash QStash.
 
 ---
 
 ## Core Features
 
-1. **Apple-Style 3D Parallax Canvas:** The background renders a 3D semantic node matrix that tilts and orbits dynamically in response to mouse movement and performs smooth GSAP focus zoom transitions when selecting video items.
-2. **Auto-Routing Ingestion Queue:** Locally bypasses external QStash loopback limits by falling back to FastAPI's asynchronous `BackgroundTasks` thread executor, while executing standard serverless queued webhooks in production.
-3. **Advanced Retrieval-Augmented Generation (RAG):**
-   * Generates a hypothetical technical answer (HyDE query expansion) using Gemini.
-   * Performs hybrid semantic/full-text search against pgvector.
-   * Feeds matching transcript contexts and slide frame images to Gemini to generate answers with interactive playback citation badges.
-4. **Client-Side Cryptography (BYOK):** Secures user API keys using client-side AES-GCM and PBKDF2 local encryption. Keys are decrypted in-memory only and propagated in headers without altering global states.
-5. **Resizable 3-Column Studio Layout:** Incorporates a workspace filter drawer (left), active viewport player & chat console (center), and StudyStudio (right). Columns are resizable with full-screen cursor capture.
-6. **StudyStudio Outlines, Podcasts, & Mindmaps:**
-   * Generates detailed educational outlines from retrieved video chunks.
-   * Alternates speaker voices in a dynamic Podcast view utilizing `gemini-3.1-flash-tts-preview` script synthesis with automatic fallbacks.
-   * Connects concepts dynamically using SVG bezier lines in an interactive Mindmap. Clicking nodes seeks the video player instantly to the timestamp.
-7. ** Strategic 3-Year Roadmap:** Detailed strategic phases timeline viewable at `/[locale]/roadmap`, supporting bilingual Arabic/English translations, theme-aware Dark/Light toggling, and support modals.
-8. **Three-Tier Ingestion & Manual Fallbacks:** Automatically routes video transcription through a three-stage fallback pipeline (Native Scraper $\rightarrow$ Supadata API $\rightarrow$ Whisper segment extraction via Gemini), with support for direct manual transcript uploads that automatically progress to frame/slide extraction steps.
+1. **Demand-Driven 3D Parallax Canvas:** The background renders a `frameloop="demand"` 3D semantic node matrix with GSAP focus zoom transitions, respecting `prefers-reduced-motion`.
+2. **Serverless QStash Ingestion Queue:** All asynchronous ingestion jobs are dispatched exclusively via Upstash QStash (`QSTASH_URL` supported for local QStash dev servers) — no `BackgroundTasks`, Celery, Redis, or startup daemon threads.
+3. **Single-Video & Multi-Video Workspace RAG:**
+   * Generates a hypothetical technical answer (HyDE) for single-video queries and decomposes cross-video synthesis queries (up to 10 videos per workspace) into parallel research vectors.
+   * Executes hybrid semantic/full-text search (`hybrid_search` / `hybrid_search_workspace`) against Supabase pgvector with Reciprocal Rank Fusion (RRF).
+   * Renders interactive playback and cross-video citations (`[VideoTitle @ MM:SS]`), code blocks, tables, and viewport-clamped `visual_frame` slide hover previews.
+4. **Client-Side Cryptography (BYOK):** Secures user Gemini API keys with client-side AES-GCM + PBKDF2 in `localStorage`. Decrypted keys live strictly in React memory (never `sessionStorage`), are scrubbed from Sentry events, and are sent on demand via `X-Gemini-API-Key`.
+5. **Resizable 3-Column Studio Layout:** Incorporates a workspace/video drawer (left), video player & chat console (center), and StudyStudio (right), with responsive mobile tabs and accessible dialog/keyboard support.
+6. **StudyStudio Outlines, Podcasts, Mindmaps & Notes:**
+   * Generates structured outlines, alternating Rachel/Liam podcast scripts (`gemini-3.1-flash-tts-preview` with `gemini-2.5-flash-preview-tts` and browser `SpeechSynthesis` fallback), keyboard-accessible SVG mindmaps, and ruled-paper study notes.
+   * Exports and prints safely via React-rendered `@media print` (no `document.write()`).
+7. **Least-Privilege Security & CI/CD:** RLS enabled across all tables (read-only client access on `videos`/`playlists`/`playlist_videos`, server-only `video_chunks`), GitHub Actions CI (`.github/workflows/ci.yml`), and Husky + `lint-staged` pre-commit checks covering Biome and Ruff.
 
 
 ---

@@ -15,39 +15,43 @@ A high-performance FastAPI server optimized for serverless deployments (such as 
 
 ## Core Capabilities
 
-1. **Auto-Routing local queues:**
-   * Automatically bypasses external QStash loopback limits by detecting the local environment settings (`ENVIRONMENT=local`).
-   * Fallbacks to FastAPI's async `BackgroundTasks` thread executor to run multi-stage transcribing and frame processing locally.
-2. **Hybrid Search RPC (RRF with Materialized CTEs):**
-   * Uses Reciprocal Rank Fusion (RRF) to combine vector match scores (using Gemini embeddings) with keyword-based Full-Text Search (FTS) queries inside Supabase.
-   * **Recall Optimization:** The database function utilizes a `MATERIALIZED` CTE to filter down to the target video's chunks *before* sorting by cosine distance. This bypasses pgvector's HNSW pre-filtering recall trap, guaranteeing 100% search recall (perfect timestamp citations) while maintaining sub-millisecond query latencies.
-3. **Optimized prompt engineering:**
-   * Includes HyDE (Hypothetical Document Embeddings) to expand keyword queries.
-   * Prompts enforce strict fact grounding and structured markdown syntax.
+1. **Serverless QStash Dispatch (No BackgroundTasks):**
+   * Dispatches all ingestion stages (`transcribe` and `extract_frames`) exclusively via Upstash QStash (`POST /api/v1/ingest` -> `POST /api/v1/internal/process-video`), supporting `QSTASH_URL` for local QStash dev servers.
+   * Offloads synchronous work in `process_video_webhook` via `anyio.to_thread.run_sync` so the event loop is never blocked.
+   * Enforces strict `BACKEND_URL` validation (no trusting spoofed `X-Forwarded-Host`/`X-Forwarded-Proto`) and requires `QSTASH_TOKEN` outside local/test environments.
+2. **Multi-Video Workspace RAG & Hybrid Search RPC:**
+   * Supports workspace/playlist CRUD (`/api/v1/workspaces`, capped at 10 videos) and cross-video research queries (`POST /api/v1/chat/query` with `workspace_id` or `video_ids`).
+   * Combines pgvector cosine similarity with PostgreSQL GIN Full-Text Search using Reciprocal Rank Fusion (`hybrid_search` and `hybrid_search_workspace`).
+   * Stores required chunk metadata (`video_id`, `workspace_id`, `channel_name`, `start_time`, `end_time`) and inserts transcript chunks in batches of 50.
+3. **DRY StudyStudio Notebook Service:**
+   * Centralizes prompt budget truncation (`MAX_TRANSCRIPT_CHARS`), `429 GEMINI_API_KEY_REQUIRED` enforcement, parallel Gemini TTS synthesis (`ThreadPoolExecutor`), and stdlib `wave` WAV muxing inside `app/services/notebook_service.py`.
 
 ---
 
-## Database Migrations & Boot Execution
+## Database Migrations, RLS & Seeding
 
-To ensure seamless serverless deployments (such as FastAPI Cloud), the database schema is managed via **Alembic in Raw SQL mode** and updated automatically on boot:
+Database schema and policies are managed via **Alembic in Raw SQL mode** and executed via standalone CLI scripts (never during serverless worker boot):
 
-1. **Lifespan Boot Executor:** During FastAPI startup, the `lifespan` handler executes [run_migrations.py](file:///c:/Users/hp/Desktop/gab/git%20projects/tube-rag-fullstack/backend/scripts/run_migrations.py).
-2. **Programmatic Alembic Upgrade:** The migration runner calls Alembic's programmatic API `command.upgrade(alembic_cfg, "head")` to apply any new versioned python migration scripts under `alembic_migrations/versions/`.
-3. **Database Tracking:** Alembic automatically tracks executed migrations in an `alembic_version` table inside Supabase, preventing duplicate runs and supporting standard database rollbacks.
-4. **Automatic Safety Backups:** Before any migration is run online (both upgrade and downgrade), Alembic automatically dumps the current state of `videos`, `playlists`, `playlist_videos`, and `video_chunks` into a timestamped JSON file located under `backend/migrations_backups/`.
-5. **Restoring from Backups:** To restore the database tables and computed embeddings from the latest JSON backup file:
+1. **Run Migrations:**
+   ```bash
+   uv run python -m scripts.run_migrations
+   ```
+   Current migration chain: `init_schema` -> `fix_hybrid_search_ambiguity` -> `enable_rls_policies` -> `add_workspace_hybrid_search`.
+2. **Seed Default Catalog Videos & Demo Chunks:**
+   ```bash
+   uv run python -m scripts.seed_defaults
+   ```
+3. **Row Level Security (RLS):**
+   * Enabled across `videos`, `playlists`, `playlist_videos`, and `video_chunks`.
+   * Browser clients (`anon`/`authenticated`) receive least-privilege `SELECT`-only access on `videos`, `playlists`, and `playlist_videos`; `video_chunks` is server-only and all writes execute through FastAPI's `service_role` key.
+4. **Automatic Safety Backups:** Before online migrations run, Alembic writes a timestamped JSON backup to `backend/migrations_backups/`. Restore with:
    ```bash
    uv run python -m scripts.restore_from_backup
    ```
-   Or restore a specific backup file:
-   ```bash
-   uv run python -m scripts.restore_from_backup --file migrations_backups/backup_20260701_053000.json
-   ```
-6. **Creating new migrations:** To create a new incremental database change:
+5. **Creating new migrations:**
    ```bash
    uv run alembic revision -m "add_my_new_column"
    ```
-   Open the generated python file under `alembic_migrations/versions/` and add your raw DDL statements inside `op.execute()` in the `upgrade()` and `downgrade()` functions.
 
 ---
 
